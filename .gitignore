@@ -17,3 +17,14 @@ local.properties
 # Model (quá lớn cho GitHub) và gói zip gửi file
 *.onnx
 *.zip
+
+# LANE Auto Runner
+.autorunner/
+artifacts/
+__pycache__/
+*.pyc
+*.log
+local.properties
+keystore.properties
+*.jks
+*.keystore
