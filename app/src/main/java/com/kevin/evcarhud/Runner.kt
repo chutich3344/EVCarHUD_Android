@@ -70,6 +70,8 @@ internal class FrameJob(
     val w: Int,
     val h: Int,
     val prepMs: Long,
+    val rxMs: Long = 0L,       // camera Wi‑Fi: lúc nhận khung và phần trễ dồn trên mạng (YuvFrame)
+    val lagMs: Long = 0L,
     val gpu: Boolean = false   // hình camera đang đi thẳng vào TextureView (GPU), bmp không đổi mỗi khung
 )
 
@@ -379,6 +381,7 @@ class Runner(private val ctx: Context) {
             val yuv = YuvFrame()
             val warper = YuvWarper()
             val conv = DisplayConverter()
+            val liveSrc = dec !is VideoDecoder
             var rgb = IntArray(0)
             val ring = arrayOfNulls<Bitmap>(RING)
             var ri = 0
@@ -415,7 +418,8 @@ class Runner(private val ctx: Context) {
                 if (yuv.ptsUs >= k * STEP_US - tol) {
                     k = maxOf(k + 1, (yuv.ptsUs + STEP_US / 2) / STEP_US + 1)
                     acc += npuRate()
-                    if (acc >= 20) {
+                    // Camera thật: AI chưa nhận khung trước thì khoan đưa thêm. Xếp hàng chờ chỉ làm hình khựng và kết quả cũ đi.
+                    if (acc >= 20 && (!liveSrc || inferQ.isEmpty())) {
                         acc = minOf(acc - 20, 19)
                         val dtUs = if (lastPts < 0) STEP_US else yuv.ptsUs - lastPts
                         lastPts = yuv.ptsUs
@@ -481,7 +485,7 @@ class Runner(private val ctx: Context) {
                 if (ij != null) {
                     while (run.alive && !inferQ.offer(ij, 100, TimeUnit.MILLISECONDS)) { /* chờ chỗ trống */ }
                 }
-                val job = FrameJob(shownBmp ?: bmp, yuv.ptsUs, fSrc, cx, cy, w, h, prepMs, gpuShow)
+                val job = FrameJob(shownBmp ?: bmp, yuv.ptsUs, fSrc, cx, cy, w, h, prepMs, yuv.rxMs, yuv.lagMs, gpuShow)
                 while (run.alive && !frameQ.offer(job, 100, TimeUnit.MILLISECONDS)) { /* chờ chỗ trống */ }
             }
         } catch (e: Throwable) {
@@ -691,11 +695,14 @@ class Runner(private val ctx: Context) {
         var lastFrameAt = SystemClock.elapsedRealtime()
         var lastRn = -1
         var rnAt = 0L
+        var delayMs = Float.NaN   // từ lúc nhận khung của cam Wi‑Fi tới lúc đưa lên màn hình (làm mượt)
+        var lastDelayLog = 0L
         var stillSince = -1L      // bắt đầu đứng yên (ms)
         idle = false
         dimNow = false
         while (run.alive) {
-            val job = frameQ.poll(100, TimeUnit.MILLISECONDS)
+            var job = frameQ.poll(100, TimeUnit.MILLISECONDS)
+            if (live) while (true) job = frameQ.poll() ?: break   // camera thật: chỉ vẽ khung mới nhất
             if (job == null) {
                 if (done.get() && frameQ.isEmpty()) break
                 // Tạm nghỉ làm mát: luồng A cố ý không đẩy khung, không phải camera treo (trước đây bị mở lại camera liên tục)
@@ -836,6 +843,10 @@ class Runner(private val ctx: Context) {
                 frame = job.bmp
             }
             shown++
+            if (job.rxMs > 0L) {
+                val ms = (SystemClock.elapsedRealtime() - job.rxMs).toFloat()
+                delayMs = if (delayMs.isNaN()) ms else delayMs * 0.9f + ms * 0.1f
+            }
             val flashOn = alert && ((job.ptsUs / 150_000L) % 2L == 0L)
             if (alertFlash != flashOn) alertFlash = flashOn
             if (alert && !useVoice()) beeper.beep()
@@ -850,6 +861,15 @@ class Runner(private val ctx: Context) {
                 sb.append(" | hiển thị ").append("%.0f".format(fps)).append(" fps")
                 if (r != null) {
                     sb.append(" | suy luận #").append(r.n).append(" | NPU ").append(r.npuMs).append(" ms")
+                }
+                if (!delayMs.isNaN()) {
+                    // Không gồm độ trễ cố định bên trong camera (LANE không đo được), chỉ gồm phần app và mạng
+                    val d = "trễ mạng ${job.lagMs} ms + xử lý ${delayMs.roundToInt()} ms"
+                    sb.append(" | ").append(d)
+                    if (t - lastDelayLog >= 10_000L) {
+                        lastDelayLog = t
+                        DashcamLog.add("$d, %.0f hình/s, ".format(fps) + ((curSrc as? NetStreamSource)?.health() ?: ""))
+                    }
                 }
                 sb.append(" | CPU ").append(job.prepMs).append(" ms")
                 if (lastYoloMs >= 0) sb.append(" | YOLO ").append(lastYoloMs).append(" ms")

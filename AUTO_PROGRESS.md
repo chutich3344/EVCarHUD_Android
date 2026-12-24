@@ -13,9 +13,12 @@ Completed:
 - Thêm CoreTest: đo khoảng cách, cảnh báo, theo dõi hộp, comma.ai hỏng.
 - BoxLink: gửi hình và cảnh báo sang ô LANE trên EVLauncher 0.5.0, ghép bằng mã 6 số. Có BoxLinkTest.
 - Cảnh báo đỏ tính theo thời gian, không chậm đi khi app chạy nền.
+- Hình cam Wi-Fi trễ thấp (R1.0, R2.0): đầu ra bộ giải mã có luồng chờ riêng, SPS báo không sắp xếp lại khung, AI chậm không
+  làm khựng hình, tắt Wi-Fi tiết kiệm pin, tự xin lại luồng khi hình dồn quá 0,4 s (TCP). Số đo trễ nằm ở dòng Trạng thái
+  hoạt động và nhật ký kết nối cam. Có LiveVideoTest.
 
-Pending (từ bản trước, chưa làm):
-- R1.0 latency instrumentation, test 70mai.
+Pending:
+- Đo trễ thật với 70mai: quay đồng hồ bấm giờ, chụp chung đồng hồ và màn hình LANE. Mục tiêu 0,5 s, CHƯA ĐO.
 
 BUILD=xem GitHub Actions "Build LANE"
 DEVICE_TEST=NOT TESTED

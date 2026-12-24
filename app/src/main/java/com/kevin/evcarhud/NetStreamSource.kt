@@ -7,10 +7,10 @@ import android.graphics.ImageFormat
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
-import android.net.ConnectivityManager
 import android.net.Network
-import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import java.io.BufferedInputStream
@@ -25,6 +25,7 @@ import java.net.Socket
 import java.net.URI
 import java.nio.ByteBuffer
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 private const val NTAG = "NetStream"
 private const val CONNECT_MS = 5000
@@ -36,6 +37,8 @@ private const val READ_MS = 5000
 //  - http://…  : luồng MJPEG (multipart), kiểu "live view" của nhiều camera chip Novatek (cổng 8192).
 // Socket được gắn vào mạng Wi‑Fi (Wi‑Fi camera không có Internet nên Android hay đẩy kết nối sang 4G).
 // Giống CameraSource: luôn giữ khung mới nhất, khung cũ bị bỏ khi suy luận chậm hơn camera.
+// Để hình trễ ít nhất: luồng đọc mạng chỉ nhận gói và đưa vào bộ giải mã, luồng riêng lấy khung ngay khi giải mã xong
+// (dồn nhiều khung thì chỉ chép khung mới nhất), và tự xin lại luồng khi hình bị dồn bên camera.
 class NetStreamSource(
     private val context: Context,
     private val url: String,
@@ -48,7 +51,11 @@ class NetStreamSource(
     @Volatile private var error: Throwable? = null
     private var reader: Thread? = null
     private var socket: Socket? = null
-    private var codec: MediaCodec? = null
+    @Volatile private var rtsp: Rtsp? = null
+    private var decoder: LiveDecoder? = null
+    private val clock = LiveClock()
+    @Volatile private var lowDelay = true     // false khi luồng có khung B: phải để bộ giải mã sắp xếp lại
+    private var wifiLocks: List<WifiManager.WifiLock> = emptyList()
 
     override var frameUs = 33_333L
         private set
@@ -62,28 +69,14 @@ class NetStreamSource(
         if (scheme != "rtsp" && scheme != "http") throw IllegalStateException("Chỉ hỗ trợ rtsp:// hoặc http:// (MJPEG)")
         val host = u.host ?: throw IllegalStateException("Thiếu địa chỉ IP camera trong $url")
         val port = if (u.port > 0) u.port else if (scheme == "rtsp") 554 else 80
-        var s = connect(host, port)
-        var input = BufferedInputStream(s.getInputStream(), 64 * 1024)
-        var out = s.getOutputStream()
+        lockWifi()
         if (scheme == "rtsp") {
-            var rtsp = Rtsp(u, input, out, udp = false)
-            try {
-                rtsp.handshake()   // lỗi đăng nhập / sai đường dẫn báo ngay khi mở
-            } catch (e: SetupFailed) {
-                // Nhiều cam (SigmaStar, 70mai…) chỉ phát RTP qua UDP: mở kết nối mới, xin lại bằng UDP
-                Log.w(NTAG, "RTP qua TCP không được (${e.message}), thử UDP")
-                try { rtsp.close() } catch (_: Throwable) {}
-                try { s.close() } catch (_: Throwable) {}
-                s = connect(host, port)
-                input = BufferedInputStream(s.getInputStream(), 64 * 1024)
-                out = s.getOutputStream()
-                rtsp = Rtsp(u, input, out, udp = true)
-                try { rtsp.handshake() } catch (e2: SetupFailed) { rtsp.close(); throw IllegalStateException("Camera không nhận lệnh SETUP (cả TCP lẫn UDP)") }
-            }
-            val r = rtsp
-            udpClose = { r.close() }
-            reader = Thread({ guard { r.stream() } }, "rtsp-src").also { it.start() }
+            rtsp = openRtsp(u, host, port)
+            reader = Thread({ guard { rtspLoop(u, host, port) } }, "rtsp-src").also { it.start() }
         } else {
+            val s = connect(host, port)
+            val input = BufferedInputStream(s.getInputStream(), 64 * 1024)
+            val out = s.getOutputStream()
             val path = (u.rawPath ?: "/").ifEmpty { "/" } + (u.rawQuery?.let { "?$it" } ?: "")
             out.write("GET $path HTTP/1.1\r\nHost: $host\r\nConnection: keep-alive\r\n\r\n".toByteArray())
             out.flush()
@@ -91,6 +84,52 @@ class NetStreamSource(
             if (!status.contains(" 200")) throw IllegalStateException("Camera trả về: $status")
             while (true) { val l = readLine(input) ?: break; if (l.isEmpty()) break }
             reader = Thread({ guard { mjpeg(input) } }, "mjpeg-src").also { it.start() }
+        }
+    }
+
+    // Nhiều cam (SigmaStar, 70mai…) chỉ phát RTP qua UDP. Cam nào đã biết thì vào thẳng UDP, khỏi chờ TCP hết giờ mỗi lần mở lại.
+    private fun openRtsp(u: URI, host: String, port: Int): Rtsp {
+        fun start(udp: Boolean): Rtsp {
+            val s = connect(host, port)
+            val x = Rtsp(u, BufferedInputStream(s.getInputStream(), 64 * 1024), s.getOutputStream(), udp)
+            try { x.handshake() } catch (e: Throwable) {   // lỗi đăng nhập / sai đường dẫn báo ngay khi mở
+                x.close()
+                try { s.close() } catch (_: Throwable) {}
+                throw e
+            }
+            return x
+        }
+        val udpFirst = host in udpHosts
+        val x = try { start(udpFirst) } catch (e: SetupFailed) {
+            DashcamLog.add("SETUP ${if (udpFirst) "UDP" else "TCP"} không được (${e.message}), thử ${if (udpFirst) "TCP" else "UDP"}")
+            try { start(!udpFirst) } catch (_: SetupFailed) { throw IllegalStateException("Camera không nhận lệnh SETUP (cả TCP lẫn UDP)") }
+        }
+        if (x.udp) udpHosts.add(host) else udpHosts.remove(host)
+        return x
+    }
+
+    private fun rtspLoop(u: URI, host: String, port: Int) {
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
+        val backlog = BacklogGuard()
+        while (live()) {
+            val x = rtsp ?: return
+            x.stream(backlog)
+            if (!live()) return
+            DashcamLog.add("hình dồn ${clock.lagUs / 1000} ms bên camera, xin lại luồng")
+            x.bye(); x.close()
+            try { socket?.close() } catch (_: Throwable) {}
+            rtsp = openRtsp(u, host, port)
+            clock.restart()
+        }
+    }
+
+    // Wi‑Fi tiết kiệm pin gom gói theo nhịp 100-300 ms rồi mới nhận: tắt chế độ đó trong lúc xem cam
+    @Suppress("DEPRECATION")
+    private fun lockWifi() {
+        val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+        wifiLocks = listOf(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, WifiManager.WIFI_MODE_FULL_HIGH_PERF).mapNotNull { m ->
+            try { wm.createWifiLock(m, "LANE:cam$m").apply { setReferenceCounted(false); acquire() } }
+            catch (e: Throwable) { Log.w(NTAG, "WifiLock $m", e); null }
         }
     }
 
@@ -111,6 +150,7 @@ class NetStreamSource(
             s.soTimeout = READ_MS
             s.tcpNoDelay = true
             socket = s
+            if (closed) { s.close(); throw IllegalStateException("Đã dừng camera") }
             boundNet = n
             DashcamLog.add("đã kết nối $host:$port qua $n")
             return s
@@ -121,9 +161,10 @@ class NetStreamSource(
     @Volatile private var boundNet: Network? = null
 
     private class SetupFailed(msg: String) : Exception(msg)
-    @Volatile private var udpClose: (() -> Unit)? = null
 
-    private fun wifiNetwork(): Network? = DashcamWifi.current(context)
+    private companion object {
+        val udpHosts: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    }
 
     private fun guard(body: () -> Unit) {
         try { body() } catch (e: Throwable) {
@@ -134,7 +175,7 @@ class NetStreamSource(
         }
     }
 
-    private fun publish(ptsUs: Long) {
+    private fun publish(ptsUs: Long, rxMs: Long, lagMs: Long) {
         // gọi trong synchronized(lock) sau khi đã ghi back
         if (lastPts >= 0) {
             val d = ptsUs - lastPts
@@ -142,6 +183,8 @@ class NetStreamSource(
         }
         lastPts = ptsUs
         back.ptsUs = ptsUs
+        back.rxMs = rxMs
+        back.lagMs = lagMs
         ready = true
         lock.notifyAll()
     }
@@ -162,12 +205,14 @@ class NetStreamSource(
     override fun release() {
         closed = true
         synchronized(lock) { lock.notifyAll() }
+        try { rtsp?.bye() } catch (_: Throwable) {}
         try { socket?.close() } catch (_: Throwable) {}
-        try { udpClose?.invoke() } catch (_: Throwable) {}
+        try { rtsp?.close() } catch (_: Throwable) {}
         try { reader?.join(2000) } catch (_: Throwable) {}
-        try { codec?.stop() } catch (_: Throwable) {}
-        try { codec?.release() } catch (_: Throwable) {}
-        codec = null; socket = null; reader = null
+        decoder?.close()
+        for (l in wifiLocks) try { l.release() } catch (_: Throwable) {}
+        wifiLocks = emptyList()
+        decoder = null; socket = null; reader = null; rtsp = null
     }
 
     // ---------------- MJPEG ----------------
@@ -188,6 +233,9 @@ class NetStreamSource(
                 jpg.write(b)
                 if (prev == 0xFF && b == 0xD9) {
                     inJpeg = false
+                    prev = -1
+                    if (input.available() > jpg.size()) continue   // đã có sẵn ảnh mới hơn: bỏ ảnh này cho kịp
+                    val rx = SystemClock.elapsedRealtime()
                     val data = jpg.toByteArray()
                     val bmp = try { BitmapFactory.decodeByteArray(data, 0, data.size, opts) } catch (_: Throwable) { null }
                     if (bmp != null) {
@@ -199,7 +247,7 @@ class NetStreamSource(
                         synchronized(lock) {
                             if (closed) return
                             rgbToYuv(px, w, h, back)
-                            publish((System.nanoTime() - t0) / 1000L)
+                            publish((System.nanoTime() - t0) / 1000L, rx, 0L)
                         }
                     }
                 }
@@ -237,7 +285,7 @@ class NetStreamSource(
     // ---------------- RTSP ----------------
 
     private inner class Rtsp(private val u: URI, private val input: BufferedInputStream, private val out: OutputStream,
-                             private val udp: Boolean) {
+                             val udp: Boolean) {
         private var rtpSock: DatagramSocket? = null
         private var rtcpSock: DatagramSocket? = null
         private val base = URI(u.scheme, null, u.host, u.port, u.path, u.query, null).toString()
@@ -252,6 +300,17 @@ class NetStreamSource(
         private val params = ArrayList<ByteArray>()   // VPS/SPS/PPS lấy từ SDP
 
         private inner class Resp(val code: Int, val headers: Map<String, String>, val body: String)
+
+        // Báo camera ngừng phát: không báo thì nhiều cam giữ phiên cũ tới hết giờ, mở lại bị từ chối hoặc phải chia băng thông
+        fun bye() {
+            val id = session ?: return
+            session = null
+            try {
+                val sb = "TEARDOWN $base RTSP/1.0\r\nCSeq: ${++cseq}\r\nSession: $id\r\n" +
+                        (authHeader?.let { "Authorization: ${it("TEARDOWN", base)}\r\n" } ?: "") + "\r\n"
+                out.write(sb.toByteArray()); out.flush()
+            } catch (_: Throwable) {}
+        }
 
         fun close() {
             try { rtpSock?.close() } catch (_: Throwable) {}
@@ -270,7 +329,7 @@ class NetStreamSource(
             }
             if (r.code == 401) throw IllegalStateException("Sai tài khoản/mật khẩu camera (thêm rtsp://user:pass@… vào địa chỉ)")
             if (r.code != 200) {
-                if (method == "SETUP" && !udp) throw SetupFailed("mã ${r.code}")
+                if (method == "SETUP") throw SetupFailed("mã ${r.code}")
                 throw IllegalStateException("$method lỗi ${r.code}")
             }
             return r
@@ -388,7 +447,7 @@ class NetStreamSource(
             session = sh.substringBefore(';').trim()
             Regex("timeout=(\\d+)").find(sh)?.groupValues?.get(1)?.toIntOrNull()?.let { timeoutS = it.coerceIn(10, 120) }
             request("PLAY", contentBase, "Range: npt=0.000-\r\n")
-            Log.d(NTAG, "RTSP ${if (h265) "H.265" else "H.264"} pt=$pt track=$track ${if (udp) "UDP" else "TCP"}")
+            DashcamLog.add("RTSP ${if (h265) "H.265" else "H.264"} pt=$pt track=$track ${if (udp) "UDP" else "TCP"}")
         }
 
         // Cặp cổng UDP chẵn/lẻ cho RTP/RTCP, gắn vào Wi‑Fi cam
@@ -417,7 +476,7 @@ class NetStreamSource(
         }
 
         // Nhận RTP qua UDP; kết nối RTSP chỉ để giữ phiên
-        private fun streamUdp() {
+        private fun streamUdp(rtp: RtpAssembler) {
             val sock = rtpSock ?: throw IllegalStateException("Thiếu cổng UDP")
             val buf = ByteArray(65536)
             val dp = DatagramPacket(buf, buf.size)
@@ -434,9 +493,7 @@ class NetStreamSource(
                 }
                 dp.setLength(buf.size)
                 sock.receive(dp)
-                if (dp.length < 12) continue
-                onRtp(buf, dp.length)
-                drain()
+                rtp.packet(buf, dp.length)
             }
         }
 
@@ -445,45 +502,22 @@ class NetStreamSource(
             try { params.add(Base64.decode(b64, Base64.DEFAULT)) } catch (_: Throwable) {}
         }
 
-        // ---- RTP -> NAL -> MediaCodec ----
-        private val au = ByteArrayOutputStream(512 * 1024)   // access unit đang gom (Annex‑B)
-        private var auTs = -1L
-        private var auKey = false
-        private val fu = ByteArrayOutputStream(512 * 1024)
-        private var fuOn = false
-        private var vps: ByteArray? = null
-        private var sps: ByteArray? = null
-        private var pps: ByteArray? = null
-        private var ts0 = -1L
-        private var tsHigh = 0L
-        private var lastTs = -1L
         private var gotKey = false
-        private val info = MediaCodec.BufferInfo()
-        private val start = byteArrayOf(0, 0, 0, 1)
 
-        private fun nalType(n: ByteArray) = if (h265) (n[0].toInt() shr 1) and 0x3F else n[0].toInt() and 0x1F
-
-        private fun onNal(n: ByteArray) {
-            if (n.isEmpty()) return
-            val t = nalType(n)
-            if (h265) {
-                when (t) { 32 -> vps = n; 33 -> sps = n; 34 -> pps = n }
-                if (t in 16..21) auKey = true
-            } else {
-                when (t) { 7 -> sps = n; 8 -> pps = n }
-                if (t == 5) auKey = true
+        // Trả về khi luồng dừng, hoặc khi hình dồn quá lâu và cần xin lại luồng (chỉ TCP: UDP không dồn gói, trễ thì mất luôn)
+        fun stream(backlog: BacklogGuard) {
+            var restart = false
+            lateinit var rtp: RtpAssembler
+            rtp = RtpAssembler(h265, pt, lowDelay) { data, key, ts ->
+                feed(rtp, data, key, ts)
+                if (!udp && backlog.shouldRestart(clock.lagUs, SystemClock.elapsedRealtime())) restart = true
             }
-            au.write(start); au.write(n)
-        }
-
-        fun stream() {
-            for (p in params) onNal(p)   // SPS/PPS từ SDP (nếu có)
-            au.reset(); auKey = false
-            if (udp) { streamUdp(); return }
+            for (p in params) rtp.parameter(p)
+            if (udp) { streamUdp(rtp); return }
             var lastKeep = System.currentTimeMillis()
             val hdr = ByteArray(3)
             var pkt = ByteArray(65536)
-            while (live()) {
+            while (live() && !restart) {
                 // Giữ phiên: nhiều camera ngắt nếu không có yêu cầu nào trong khoảng timeout
                 val now = System.currentTimeMillis()
                 if (now - lastKeep > timeoutS * 500L) {
@@ -504,166 +538,134 @@ class NetStreamSource(
                 val len = ((hdr[1].toInt() and 0xFF) shl 8) or (hdr[2].toInt() and 0xFF)
                 if (pkt.size < len) pkt = ByteArray(len)
                 readFully(input, pkt, 0, len)
-                if (ch != 0 || len < 12) continue   // kênh 1 = RTCP
-                onRtp(pkt, len)
-                drain()
+                if (ch == 0) rtp.packet(pkt, len)   // kênh 1 = RTCP
             }
         }
 
-        private fun onRtp(p: ByteArray, len: Int) {
-            val b0 = p[0].toInt() and 0xFF
-            if (b0 shr 6 != 2) return
-            val marker = (p[1].toInt() and 0x80) != 0
-            if ((p[1].toInt() and 0x7F) != pt) return
-            val ts = ((p[4].toLong() and 0xFF) shl 24) or ((p[5].toLong() and 0xFF) shl 16) or
-                    ((p[6].toLong() and 0xFF) shl 8) or (p[7].toLong() and 0xFF)
-            var off = 12 + 4 * (b0 and 0x0F)
-            if ((b0 and 0x10) != 0) {
-                if (off + 4 > len) return
-                off += 4 + 4 * (((p[off + 2].toInt() and 0xFF) shl 8) or (p[off + 3].toInt() and 0xFF))
+        private fun feed(rtp: RtpAssembler, data: ByteArray, key: Boolean, ts: Long) {
+            val rx = SystemClock.elapsedRealtime()
+            clock.frame(ts, System.nanoTime() / 1000L)
+            if (lowDelay && !h265 && !rtp.lowDelay) {
+                DashcamLog.add("luồng có khung B, để bộ giải mã sắp xếp lại thứ tự")
+                lowDelay = false
+                decoder?.close(); decoder = null
+                gotKey = false
             }
-            var end = len
-            if ((b0 and 0x20) != 0) end -= p[len - 1].toInt() and 0xFF
-            if (off >= end) return
-
-            if (auTs >= 0 && ts != auTs && au.size() > 0) flushAu()   // đổi timestamp = sang khung mới
-            auTs = ts
-            if (h265) depay265(p, off, end) else depay264(p, off, end)
-            if (marker) flushAu()
+            if (!gotKey && !key) return          // chờ khung khoá đầu tiên
+            val d = decoder ?: newDecoder(rtp)?.also { decoder = it } ?: return
+            gotKey = true
+            d.feed(data, key, clock.ptsUs, rx, clock.lagUs / 1000L)
+            lostPackets = rtp.lost
         }
 
-        private fun depay264(p: ByteArray, off: Int, end: Int) {
-            val type = p[off].toInt() and 0x1F
-            when (type) {
-                in 1..23 -> onNal(p.copyOfRange(off, end))
-                24 -> {   // STAP‑A
-                    var i = off + 1
-                    while (i + 2 <= end) {
-                        val n = ((p[i].toInt() and 0xFF) shl 8) or (p[i + 1].toInt() and 0xFF)
-                        i += 2
-                        if (n <= 0 || i + n > end) break
-                        onNal(p.copyOfRange(i, i + n)); i += n
-                    }
-                }
-                28 -> {   // FU‑A
-                    if (off + 2 > end) return
-                    val h = p[off + 1].toInt()
-                    if (h and 0x80 != 0) {
-                        fu.reset(); fuOn = true
-                        fu.write((p[off].toInt() and 0xE0) or (h and 0x1F))
-                    }
-                    if (!fuOn) return
-                    fu.write(p, off + 2, end - off - 2)
-                    if (h and 0x40 != 0) { fuOn = false; onNal(fu.toByteArray()) }
-                }
-            }
+        private fun newDecoder(rtp: RtpAssembler): LiveDecoder? {
+            val s = rtp.sps ?: return null
+            val pp = rtp.pps ?: return null
+            val v = rtp.vps
+            if (h265 && v == null) return null
+            return LiveDecoder(h265, if (h265) listOf(annexB(v!!, s, pp)) else listOf(annexB(s), annexB(pp)))
         }
 
-        private fun depay265(p: ByteArray, off: Int, end: Int) {
-            if (off + 2 > end) return
-            val type = (p[off].toInt() shr 1) and 0x3F
-            when (type) {
-                48 -> {   // AP
-                    var i = off + 2
-                    while (i + 2 <= end) {
-                        val n = ((p[i].toInt() and 0xFF) shl 8) or (p[i + 1].toInt() and 0xFF)
-                        i += 2
-                        if (n <= 0 || i + n > end) break
-                        onNal(p.copyOfRange(i, i + n)); i += n
-                    }
-                }
-                49 -> {   // FU
-                    if (off + 3 > end) return
-                    val h = p[off + 2].toInt()
-                    if (h and 0x80 != 0) {
-                        fu.reset(); fuOn = true
-                        fu.write((p[off].toInt() and 0x81) or ((h and 0x3F) shl 1))
-                        fu.write(p[off + 1].toInt())
-                    }
-                    if (!fuOn) return
-                    fu.write(p, off + 3, end - off - 3)
-                    if (h and 0x40 != 0) { fuOn = false; onNal(fu.toByteArray()) }
-                }
-                else -> onNal(p.copyOfRange(off, end))
-            }
+        private fun annexB(vararg ns: ByteArray): ByteBuffer {
+            val o = ByteArrayOutputStream()
+            for (n in ns) { o.write(byteArrayOf(0, 0, 0, 1)); o.write(n) }
+            return ByteBuffer.wrap(o.toByteArray())
         }
+    }
 
-        private fun ensureCodec(): MediaCodec? {
-            codec?.let { return it }
-            val s = sps ?: return null
-            val pp = pps ?: return null
-            if (h265 && vps == null) return null
+    // Số gói bị mất và số khung phải bỏ vì bộ giải mã đầy, cho dòng nhật ký
+    @Volatile private var lostPackets = 0L
+    @Volatile private var droppedFrames = 0
+    fun health() = "${if (rtsp?.udp == true) "UDP" else "TCP"}, mất $lostPackets gói, bỏ $droppedFrames khung"
+
+    // ---------------- Giải mã ----------------
+
+    // Luồng mạng gọi feed(); luồng "cam-out" đứng chờ sẵn ở đầu ra nên khung vừa giải mã xong là có ngay.
+    // Trước đây chỉ nhìn đầu ra khi có gói mạng mới tới, khung nào cũng phải chờ thêm tới khung kế tiếp.
+    private inner class LiveDecoder(h265: Boolean, csd: List<ByteBuffer>) {
+        private val codec: MediaCodec
+        private val times = ConcurrentHashMap<Long, LongArray>()   // pts -> (lúc nhận, trễ mạng)
+        @Volatile private var stop = false
+        private val out: Thread
+
+        init {
             val mime = if (h265) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
-            val fmt = MediaFormat.createVideoFormat(mime, 1920, 1080)
-            fun annexB(vararg ns: ByteArray): ByteBuffer {
-                val o = ByteArrayOutputStream()
-                for (n in ns) { o.write(start); o.write(n) }
-                return ByteBuffer.wrap(o.toByteArray())
+            // Khoá riêng của hãng chip có thể làm vài máy từ chối cấu hình: hỏng thì mở lại bằng cấu hình thường
+            codec = try { start(mime, csd, fast = true) } catch (e: Throwable) {
+                DashcamLog.add("giải mã trễ thấp không được (${e.message}), dùng cấu hình thường")
+                start(mime, csd, fast = false)
             }
-            if (h265) fmt.setByteBuffer("csd-0", annexB(vps!!, s, pp))
-            else { fmt.setByteBuffer("csd-0", annexB(s)); fmt.setByteBuffer("csd-1", annexB(pp)) }
+            DashcamLog.add("bộ giải mã ${codec.name}")
+            out = Thread({ guard { drain() } }, "cam-out").also { it.start() }
+        }
+
+        private fun start(mime: String, csd: List<ByteBuffer>, fast: Boolean): MediaCodec {
+            val fmt = MediaFormat.createVideoFormat(mime, 1920, 1080)
+            csd.forEachIndexed { i, b -> fmt.setByteBuffer("csd-$i", b.duplicate()) }
             fmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
             fmt.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2 * 1024 * 1024)
             if (Build.VERSION.SDK_INT >= 30) fmt.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)   // trả khung ngay, không giữ lại
+            if (fast) {
+                fmt.setInteger(MediaFormat.KEY_PRIORITY, 0)                        // thời gian thực
+                fmt.setInteger("vendor.qti-ext-dec-low-latency.enable", 1)         // Snapdragon
+                fmt.setInteger("vdec-lowlatency", 1)                               // MediaTek
+            }
             val c = MediaCodec.createDecoderByType(mime)
-            c.configure(fmt, null, null, 0)
-            c.start()
-            codec = c
+            try { c.configure(fmt, null, null, 0); c.start() } catch (e: Throwable) { c.release(); throw e }
             return c
         }
 
-        private fun flushAu() {
-            if (au.size() == 0) return
-            val key = auKey
-            val data = au.toByteArray()
-            au.reset(); auKey = false
-            val ts = auTs
-            if (!gotKey && !key) return          // chờ khung khoá đầu tiên
-            val c = ensureCodec() ?: return
-            gotKey = true
-            // Timestamp RTP 32 bit, 90 kHz -> µs, có xử lý tràn số
-            if (lastTs >= 0 && ts < lastTs && lastTs - ts > 0x80000000L) tsHigh += 0x100000000L
-            lastTs = ts
-            val full = tsHigh + ts
-            if (ts0 < 0) ts0 = full
-            val pts = (full - ts0) * 1000L / 90L
-            val ii = c.dequeueInputBuffer(20_000)
-            if (ii < 0) return                   // bộ giải mã đầy: bỏ khung (luồng trực tiếp, ưu tiên độ trễ thấp)
-            val buf = c.getInputBuffer(ii) ?: return
+        fun feed(data: ByteArray, key: Boolean, pts: Long, rxMs: Long, lagMs: Long) {
+            val ii = codec.dequeueInputBuffer(50_000)
+            if (ii < 0) { droppedFrames++; return }      // bộ giải mã đầy: bỏ khung (luồng trực tiếp, ưu tiên độ trễ thấp)
+            val buf = codec.getInputBuffer(ii)
+            if (buf == null || data.size > buf.capacity()) { codec.queueInputBuffer(ii, 0, 0, pts, 0); droppedFrames++; return }
             buf.clear()
-            if (data.size > buf.capacity()) { c.queueInputBuffer(ii, 0, 0, pts, 0); return }
             buf.put(data)
-            c.queueInputBuffer(ii, 0, data.size, pts, if (key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+            if (times.size > 64) times.clear()           // khung hỏng không ra hình thì mốc giờ của nó bị bỏ lại
+            times[pts] = longArrayOf(rxMs, lagMs)
+            codec.queueInputBuffer(ii, 0, data.size, pts, if (key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
         }
 
         private fun drain() {
-            val c = codec ?: return
-            while (true) {
-                val oi = c.dequeueOutputBuffer(info, 0)
-                if (oi < 0) return
-                if (info.size > 0) {
-                    val img = c.getOutputImage(oi)
-                    if (img != null) {
-                        try {
-                            if (img.format == ImageFormat.YUV_420_888) synchronized(lock) {
-                                if (!closed) {
-                                    val pl = img.planes
-                                    back.w = img.width
-                                    back.h = img.height
-                                    back.yArr = grab(pl[0].buffer, back.yArr)
-                                    back.uArr = grab(pl[1].buffer, back.uArr)
-                                    back.vArr = grab(pl[2].buffer, back.vArr)
-                                    back.yRow = pl[0].rowStride
-                                    back.uvRow = pl[1].rowStride
-                                    back.uvPix = pl[1].pixelStride
-                                    publish(info.presentationTimeUs)
-                                }
-                            }
-                        } finally { img.close() }
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
+            var info = MediaCodec.BufferInfo()
+            var peek = MediaCodec.BufferInfo()
+            while (!stop && !closed) {
+                var oi = codec.dequeueOutputBuffer(info, 10_000)
+                if (oi < 0) continue
+                // Đã có khung mới hơn: trả khung cũ ngay, khỏi tốn công chép
+                while (true) {
+                    val n = codec.dequeueOutputBuffer(peek, 0)
+                    if (n < 0) break
+                    times.remove(info.presentationTimeUs)
+                    codec.releaseOutputBuffer(oi, false)
+                    oi = n
+                    val t = info; info = peek; peek = t
+                }
+                try { if (info.size > 0) copy(oi, info.presentationTimeUs) } finally { codec.releaseOutputBuffer(oi, false) }
+            }
+        }
+
+        private fun copy(oi: Int, pts: Long) {
+            val at = times.remove(pts)
+            val img = codec.getOutputImage(oi) ?: return
+            try {
+                if (img.format == ImageFormat.YUV_420_888) synchronized(lock) {
+                    if (!closed) {
+                        val pl = img.planes
+                        back.w = img.width
+                        back.h = img.height
+                        back.yArr = grab(pl[0].buffer, back.yArr)
+                        back.uArr = grab(pl[1].buffer, back.uArr)
+                        back.vArr = grab(pl[2].buffer, back.vArr)
+                        back.yRow = pl[0].rowStride
+                        back.uvRow = pl[1].rowStride
+                        back.uvPix = pl[1].pixelStride
+                        publish(pts, at?.get(0) ?: SystemClock.elapsedRealtime(), at?.get(1) ?: 0L)
                     }
                 }
-                c.releaseOutputBuffer(oi, false)
-            }
+            } finally { img.close() }
         }
 
         private fun grab(b: ByteBuffer, old: ByteArray): ByteArray {
@@ -671,6 +673,13 @@ class NetStreamSource(
             val arr = if (old.size == n) old else ByteArray(n)
             b.get(arr, 0, n)
             return arr
+        }
+
+        fun close() {
+            stop = true
+            try { out.join(1000) } catch (_: Throwable) {}
+            try { codec.stop() } catch (_: Throwable) {}
+            try { codec.release() } catch (_: Throwable) {}
         }
     }
 }
@@ -706,4 +715,6 @@ internal fun YuvFrame.copyFromSwap(o: YuvFrame) {
     val ur = uvRow; uvRow = o.uvRow; o.uvRow = ur
     val up = uvPix; uvPix = o.uvPix; o.uvPix = up
     val pt = ptsUs; ptsUs = o.ptsUs; o.ptsUs = pt
+    val rx = rxMs; rxMs = o.rxMs; o.rxMs = rx
+    val lg = lagMs; lagMs = o.lagMs; o.lagMs = lg
 }
