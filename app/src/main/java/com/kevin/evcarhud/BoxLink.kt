@@ -59,6 +59,8 @@ class BoxLink(private val prefs: SharedPreferences, private val port: Int = PORT
         private set
     var error by mutableStateOf("")
         private set
+    var dropped by mutableStateOf(false)      // đã từng nối trong lần mở app này rồi mất
+        private set
     // Vì sao đang không quét (camera tắt, máy nóng...): box hiện đúng câu này
     @Volatile var idleNote: () -> String = { "" }
     // Ô LANE trên box đang mở: camera điện thoại cần đổi ảnh dày hơn
@@ -79,7 +81,7 @@ class BoxLink(private val prefs: SharedPreferences, private val port: Int = PORT
     private var fails = 0
     private var lockUntil = 0L
 
-    fun switch(v: Boolean) { on = v; prefs.edit().putBoolean("boxOn", v).apply(); if (v) start() else stop() }
+    fun switch(v: Boolean) { on = v; prefs.edit().putBoolean("boxOn", v).apply(); if (v) start() else { stop(); dropped = false } }
     // Đổi mã: box đang nối phải nhập mã mới
     fun changeCode() { code = newCode(); prefs.edit().putString("boxCode", code).apply(); closeClient() }
 
@@ -179,7 +181,7 @@ class BoxLink(private val prefs: SharedPreferences, private val port: Int = PORT
             if (s.isClosed) return
             closeClient()
             client = c
-            connected = true
+            connected = true; dropped = false
         }
         synchronized(lock) { want = false }
         Thread({
@@ -219,7 +221,7 @@ class BoxLink(private val prefs: SharedPreferences, private val port: Int = PORT
                 }
             }
         } finally {
-            synchronized(this) { if (client === c) { client = null; connected = false } }
+            synchronized(this) { if (client === c) { client = null; connected = false; dropped = on } }
         }
     }
 

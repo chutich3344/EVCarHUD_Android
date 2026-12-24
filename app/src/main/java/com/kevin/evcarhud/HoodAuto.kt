@@ -13,6 +13,7 @@ class HoodFinder {
     private var n = 0
     private var lastAt = 0L
 
+    val progress get() = (n / 60f).coerceAtMost(1f)   // đã gom được bao nhiêu mẫu
     fun reset() { prev = null; mot.fill(0f); n = 0 }
 
     // Gọi mỗi khung khi xe đang chạy. Đủ mẫu (~15 giây) thì trả tỉ lệ che (0..0,55), chưa đủ trả NaN

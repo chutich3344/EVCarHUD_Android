@@ -61,6 +61,9 @@ android {
 
     androidResources { noCompress += "onnx" }
 
+    // Test dựng được giao diện Compose trên máy build
+    testOptions { unitTests { isIncludeAndroidResources = true } }
+
     packaging {
         jniLibs {
             useLegacyPackaging = true
@@ -93,6 +96,8 @@ dependencies {
     testImplementation(libs.junit)
     // Chạy bộ tính khoảng cách / cảnh báo trên máy build, không cần điện thoại
     testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))

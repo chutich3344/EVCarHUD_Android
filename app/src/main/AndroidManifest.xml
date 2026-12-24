@@ -11,6 +11,8 @@
     <!-- Tự nối Wi‑Fi camera hành trình (DashcamScan.kt) -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <!-- WifiLock: tắt chế độ Wi‑Fi tiết kiệm pin khi đang nhận hình camera hành trình -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

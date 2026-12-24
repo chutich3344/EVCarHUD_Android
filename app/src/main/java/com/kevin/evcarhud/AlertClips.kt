@@ -136,6 +136,12 @@ class AlertClips(private val ctx: Context) {
         io.execute { try { File(e.dir, "verdict.txt").writeText(if (correct) "dung" else "nham") } catch (_: Throwable) {} }
     }
 
+    fun unmark(e: Event) { io.execute { try { File(e.dir, "verdict.txt").delete() } catch (_: Throwable) {} } }
+
+    // Các ảnh 2 giây trước và sau, theo thứ tự thời gian
+    fun shots(e: Event): List<Bitmap> = e.dir.listFiles { f -> f.name.startsWith("f") && f.name.endsWith(".jpg") }?.sortedBy { it.name }
+        ?.mapNotNull { try { BitmapFactory.decodeFile(it.absolutePath) } catch (_: Throwable) { null } } ?: emptyList()
+
     fun thumb(e: Event): Bitmap? = try {
         val f = File(e.dir, "hud.jpg").takeIf { it.exists() } ?: File(e.dir, "f08.jpg")
         BitmapFactory.decodeFile(f.absolutePath, BitmapFactory.Options().apply { inSampleSize = 2 })

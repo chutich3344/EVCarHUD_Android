@@ -21,6 +21,8 @@ class YuvFrame {
     var uvRow = 0
     var uvPix = 0
     var ptsUs = 0L
+    var rxMs = 0L    // lúc nhận đủ khung từ camera Wi‑Fi (elapsedRealtime), 0 = nguồn khác
+    var lagMs = 0L   // khung tới trễ hơn lúc mạng thông nhất bao nhiêu
 }
 
 // Giải mã tuần tự bằng phần cứng; trả về khung YUV gốc, không đổi sang RGB

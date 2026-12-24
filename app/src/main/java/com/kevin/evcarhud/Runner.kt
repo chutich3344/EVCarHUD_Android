@@ -70,6 +70,8 @@ internal class FrameJob(
     val w: Int,
     val h: Int,
     val prepMs: Long,
+    val rxMs: Long = 0L,       // camera Wi‑Fi: lúc nhận khung và phần trễ dồn trên mạng (YuvFrame)
+    val lagMs: Long = 0L,
     val gpu: Boolean = false   // hình camera đang đi thẳng vào TextureView (GPU), bmp không đổi mỗi khung
 )
 
@@ -156,7 +158,8 @@ class Runner(private val ctx: Context) {
     var warnOn by mutableStateOf(true)        // cảnh báo va chạm (tiếng tít + viền đỏ)
     var alertFlash by mutableStateOf(false)   // pha "sáng" của viền đỏ chớp
     var cautionOn by mutableStateOf(false)    // viền vàng "chú ý" (không tiếng)
-    var beepVolume by mutableStateOf(100f)    // âm lượng tiếng tít (0-100, tương đối so với âm lượng phương tiện của máy)
+    var mute by mutableStateOf(prefs.getBoolean("mute", false))   // Âm báo "Tắt": không kêu, dải cảnh báo vẫn hiện
+    var beepVolume by mutableStateOf(prefs.getFloat("beepVolume", 100f).coerceIn(10f, 100f))    // âm lượng tiếng tít (0-100, tương đối so với âm lượng phương tiện của máy)
     // Phần đáy khung bị capo che (0..0,45): YOLO không nhìn, không cảnh báo, không vẽ đường ở đó
     var hoodCut by mutableStateOf(prefs.getFloat("hoodCut", HOOD_DEFAULT))
     // Tự tìm mép capo / taplo / hốc HUD khi xe chạy (mặc định bật); chọn mức tay thì tắt
@@ -174,11 +177,12 @@ class Runner(private val ctx: Context) {
     // Âm báo: 0 = tiếng tít, 1 = giọng đọc tiếng Việt (máy chưa có giọng Việt thì tự dùng tiếng tít)
     var alertSound by mutableStateOf(prefs.getInt("alertSound", 0).coerceIn(0, 1))
     val voice = AlertVoice(ctx)
-    private fun useVoice() = alertSound == 1 && voice.ready
+    private fun useVoice() = alertSound == 1 && voice.ready && !mute
     fun testSound() {
         if (alertSound == 1 && voice.ready) { voice.volume = beepVolume / 100f; voice.say("Giữ khoảng cách", urgent = true, minGapMs = 0L) }
         else testBeep()
     }
+    private fun remind(t: String, urgent: Boolean = false) { if (mute) return; if (useVoice()) voice.say(t, urgent, 0L) else beeper?.chime() }
     // Ảnh quanh mỗi lần cảnh báo (xem lại, đánh dấu đúng / nhầm) + thu ảnh huấn luyện
     val clips = AlertClips(ctx)
     var collectData by mutableStateOf(prefs.getBoolean("collect", false))
@@ -195,6 +199,19 @@ class Runner(private val ctx: Context) {
     var dimNow by mutableStateOf(false)
     var previewing by mutableStateOf(false)
     var frameAspect by mutableStateOf(16f / 9f)
+    // Màn lái (Drive.kt) đọc các giá trị này
+    var view by mutableStateOf(DriveView())
+        private set
+    var onAir by mutableStateOf(false)        // đang có hình
+        private set
+    var lost by mutableStateOf(false)         // đang chạy mà hình đứng quá 1,5 s
+        private set
+    var hadLive by mutableStateOf(false)      // đã từng có hình trong lần chạy này: mất hình thì nói "mất", không nói "đang mở"
+        private set
+    var wanted by mutableStateOf(false)       // người dùng đang muốn camera chạy (kể cả lúc chờ mở lại)
+        private set
+    var videoOn by mutableStateOf(false)
+        private set
     @Volatile var hudSink: ((Picture?) -> Unit)? = null
     @Volatile private var curSrc: FrameSource? = null
     // TextureView sẵn sàng / bị huỷ: camera đang chạy mà chưa (hoặc không còn) đẩy hình vào đó thì mở lại
@@ -209,6 +226,39 @@ class Runner(private val ctx: Context) {
     fun restartCamera() { if (running && useCamera) { running = false; startCamera() } }
     // Đứng yên lâu: giảm nhịp NPU / YOLO cho mát máy (xe chạy lại là trở về ngay)
     @Volatile private var idle = false
+
+    // ---- "Tự căn" trên màn căn vạch: đo chân trời và mép capo ngay từ đầu, báo tiến độ từng bước ----
+    var fit by mutableStateOf<FitView?>(null)
+        private set
+    @Volatile private var fitOn = false
+    @Volatile private var fitHor = false          // đã đo xong: giữ yên để người lái xem
+    @Volatile private var fitHood = false
+    @Volatile private var fitCalReset = false
+    private val fitReset = AtomicBoolean(false)
+    private class FitOld(val horizon: Float, val hoodCut: Float, val shift: Float, val hoodAuto: Boolean, val autoCal: Boolean)
+    private var fitOld: FitOld? = null
+    @Synchronized private fun showFit(f: (FitView) -> FitView) {
+        val o = fit ?: return
+        if (!fitOn) return
+        val v = f(o).let { it.copy(hor = if (it.hor >= 1f) 1f else (it.hor * 50).toInt() / 50f, hood = if (it.hood >= 1f) 1f else (it.hood * 50).toInt() / 50f) }
+        if (v != o) fit = v
+    }
+    @Synchronized fun startFit() {
+        fitOld = FitOld(horizon, hoodCut, cxShift, hoodAuto, autoCal)
+        fitHor = false; fitHood = false; fitCalReset = true; fitReset.set(true)
+        fit = FitView(kmh = driveKmh.roundToInt(), comma = commaOn && commaError.isEmpty())
+        fitOn = true
+    }
+    // undo: trả lại số cũ (bấm Dừng, rời màn giữa chừng). Đo xong thì giữ số mới và bật luôn hai chế độ tự chỉnh.
+    @Synchronized fun stopFit(undo: Boolean) {
+        val o = fitOld
+        val done = fit?.done == true
+        fitOn = false; fitHor = false; fitHood = false; fit = null; fitOld = null
+        if (o == null) return
+        if (undo) { horizon = o.horizon; hoodCut = o.hoodCut; cxShift = o.shift; hoodAuto = o.hoodAuto; autoCal = o.autoCal }
+        else if (done) { hoodAuto = true; autoCal = true }
+        savePrefs()
+    }
 
     // Hiệu chỉnh chiều cao camera bằng khoảng cách thật tới xe phía trước (đang đứng sau xe đó)
     fun calibrate(realM: Float): String {
@@ -232,7 +282,7 @@ class Runner(private val ctx: Context) {
             .putInt("alertSound", alertSound).putBoolean("collect", collectData)
             .putFloat("camH", camH).putBoolean("reflect", reflect)
             .putFloat("coolTarget", coolTarget).putBoolean("gpuPreview", gpuPreview).putBoolean("cooler", cooler).putBoolean("ecoMode", ecoMode).putBoolean("commaOn", commaOn).putBoolean("commaSmall", commaSmall)
-            .putBoolean("dimStill", dimStill).apply()
+            .putBoolean("dimStill", dimStill).putBoolean("mute", mute).putFloat("beepVolume", beepVolume).apply()
         HudRenderer.camH = camH
         HudRenderer.reflect = reflect
     }
@@ -320,11 +370,15 @@ class Runner(private val ctx: Context) {
     // Chạy video test: dừng camera (nếu đang chạy) rồi phát video; lần chạy cũ tự kết thúc trước khi lần mới dùng NPU
     fun playVideo(uri: Uri) {
         videoUri = uri
+        videoOn = true
+        hadLive = false
         wantCamera = false
         resumeCamAfterPick = false
         running = false
         start()
     }
+
+    fun backToCamera() { running = false; startCamera() }
 
     // Mở trình chọn video: tạm dừng camera cho máy nhẹ (trình chọn file không bị giật); Huỷ thì mở lại
     @Volatile private var resumeCamAfterPick = false
@@ -346,11 +400,12 @@ class Runner(private val ctx: Context) {
 
     // Camera là chế độ mặc định: còn "muốn camera" thì tự mở lại khi lỗi / treo / quay lại từ nền
     @Volatile private var wantCamera = false
+        set(v) { field = v; wanted = v }
     private var retryDelayMs = 1500L
     private val mainH = Handler(Looper.getMainLooper())
     val cameraRequested get() = wantCamera
 
-    fun stop() { wantCamera = false; running = false; HudFgService.stop(ctx) }
+    fun stop() { wantCamera = false; running = false; onAir = false; hadLive = false; videoOn = false; HudFgService.stop(ctx) }
 
     fun resumeIfNeeded() { if (wantCamera && !running) launch() }
 
@@ -379,6 +434,7 @@ class Runner(private val ctx: Context) {
             val yuv = YuvFrame()
             val warper = YuvWarper()
             val conv = DisplayConverter()
+            val liveSrc = dec !is VideoDecoder
             var rgb = IntArray(0)
             val ring = arrayOfNulls<Bitmap>(RING)
             var ri = 0
@@ -400,13 +456,15 @@ class Runner(private val ctx: Context) {
                 val cx = w * (0.5f + cxShift)
                 val cy = horizon * h
                 // Tự tìm mép capo: chỉ với camera thật, xe chạy từ 15 km/h (cảnh trước mặt phải chuyển động)
-                if (hoodAuto && useCamera && (gps.speedKmh() ?: 0f) >= 15f) {
+                if (hoodAuto && !fitOn && useCamera && (gps.speedKmh() ?: 0f) >= 15f || fitOn && !fitHood && driveKmh >= 15f) {
+                    if (fitReset.getAndSet(false)) hoodFinder.reset()
                     val hf = hoodFinder.feed(yuv, t0)
                     if (!hf.isNaN()) {
-                        hoodCut = if (hoodSeen) hoodCut * 0.3f + hf * 0.7f else hf
+                        hoodCut = if (hoodSeen && !fitOn) hoodCut * 0.3f + hf * 0.7f else hf
+                        if (fitOn) { fitHood = true; showFit { it.copy(hood = 1f) } }
                         hoodSeen = true
                         savePrefs()
-                    }
+                    } else if (fitOn) { val p = hoodFinder.progress; showFit { it.copy(hood = p * 0.98f) } }
                 }
 
                 // Lưới suy luận 50 ms cố định theo video (cùng logic cũ); dung sai = nửa chu kỳ khung
@@ -415,7 +473,8 @@ class Runner(private val ctx: Context) {
                 if (yuv.ptsUs >= k * STEP_US - tol) {
                     k = maxOf(k + 1, (yuv.ptsUs + STEP_US / 2) / STEP_US + 1)
                     acc += npuRate()
-                    if (acc >= 20) {
+                    // Camera thật: AI chưa nhận khung trước thì khoan đưa thêm. Xếp hàng chờ chỉ làm hình khựng và kết quả cũ đi.
+                    if (acc >= 20 && (!liveSrc || inferQ.isEmpty())) {
                         acc = minOf(acc - 20, 19)
                         val dtUs = if (lastPts < 0) STEP_US else yuv.ptsUs - lastPts
                         lastPts = yuv.ptsUs
@@ -481,7 +540,7 @@ class Runner(private val ctx: Context) {
                 if (ij != null) {
                     while (run.alive && !inferQ.offer(ij, 100, TimeUnit.MILLISECONDS)) { /* chờ chỗ trống */ }
                 }
-                val job = FrameJob(shownBmp ?: bmp, yuv.ptsUs, fSrc, cx, cy, w, h, prepMs, gpuShow)
+                val job = FrameJob(shownBmp ?: bmp, yuv.ptsUs, fSrc, cx, cy, w, h, prepMs, yuv.rxMs, yuv.lagMs, gpuShow)
                 while (run.alive && !frameQ.offer(job, 100, TimeUnit.MILLISECONDS)) { /* chờ chỗ trống */ }
             }
         } catch (e: Throwable) {
@@ -556,7 +615,7 @@ class Runner(private val ctx: Context) {
                                 ti.plugged -> "Máy đang nóng, hãy bật điều hoà hướng vào điện thoại và dùng sạc chậm"
                                 else -> "Máy đang nóng, hãy bật điều hoà hướng vào điện thoại"
                             }
-                            if (alertSound == 1 && voice.ready) voice.say(t, minGapMs = 0L) else beeper?.chime()
+                            remind(t)
                         }
                         // Sò lạnh: pin dưới 25°C là ngang điểm sương không khí nóng ẩm, lưng máy dễ đọng nước (nhắc mỗi 10 phút)
                         if (cooler && !ti.batteryC.isNaN() && c - coolerSaid > 600_000L) {
@@ -567,7 +626,7 @@ class Runner(private val ctx: Context) {
                             }
                             if (t.isNotEmpty()) {
                                 coolerSaid = c
-                                if (alertSound == 1 && voice.ready) voice.say(t, minGapMs = 0L) else beeper?.chime()
+                                remind(t)
                                 status = t
                             }
                         }
@@ -587,12 +646,11 @@ class Runner(private val ctx: Context) {
                             tracker.reset()
                             coolNote = "Pin %.1f°C, Android báo %s".format(ti.batteryC, ThermalMonitor.statusName(ti.status))
                             Log.w(TAG, "tạm nghỉ làm mát: $coolNote")
-                            if (alertSound == 1 && voice.ready) voice.say("Máy quá nóng, tạm dừng cảnh báo để làm mát", urgent = true, minGapMs = 0L)
-                            else beeper?.chime()
+                            remind("Máy quá nóng, tạm dừng cảnh báo để làm mát", urgent = true)
                         } else if (coolPause && (cooled || !thermalAuto)) {
                             coolPause = false
                             Log.w(TAG, "hết tạm nghỉ làm mát")
-                            if (alertSound == 1 && voice.ready) voice.say("Đã chạy lại cảnh báo", minGapMs = 0L)
+                            if (useVoice()) voice.say("Đã chạy lại cảnh báo", minGapMs = 0L)
                         }
                     } catch (_: Throwable) {}
                 }
@@ -642,7 +700,12 @@ class Runner(private val ctx: Context) {
                 speedEma = if (n == 0) vKmh else speedEma * SPEED_EMA + vKmh * (1f - SPEED_EMA)
 
                 // Tự hiệu chỉnh từ hướng chuyển động ước lượng (pose tx,ty,tz tại 887..889; yaw rate tại 892)
-                if (autoCal && n >= WARMUP) {
+                if (fitCalReset) { fitCalReset = false; calDz = 0f; calDy = 0f; calN = 0; calT0 = 0L }
+                if (fitOn) {
+                    val seen = ranComma && out[531] > 0f && out[533] > 0f       // xác suất hai vạch làn mình > 50% (HudRenderer.LANE_PROB)
+                    showFit { it.copy(lanes = it.lanes || seen, kmh = driveKmh.roundToInt(), comma = commaOn && commaError.isEmpty()) }
+                }
+                if ((autoCal || fitOn) && !fitHor && n >= WARMUP) {
                     val tx = out[887]
                     val ty = out[888]
                     val tz = out[889]
@@ -654,12 +717,14 @@ class Runner(private val ctx: Context) {
                     }
                     val nowC = SystemClock.elapsedRealtime()
                     if (calT0 == 0L) calT0 = nowC
+                    if (fitOn) showFit { it.copy(hor = minOf((nowC - calT0) / CAL_WIN_MS.toFloat(), calN / CAL_MIN_N.toFloat(), 0.98f)) }
                     if (nowC - calT0 >= CAL_WIN_MS) {
                         if (calN >= CAL_MIN_N) {
                             horizon = (horizon + CAL_DAMP * AUTO_SIGN * job.fSrc * (calDz / calN) / job.h).coerceIn(0.3f, 0.8f)
                             cxShift = (cxShift + CAL_DAMP * AUTO_SIGN * job.fSrc * (calDy / calN) / job.w).coerceIn(-0.15f, 0.15f)
                             prefs.edit().putFloat("horizon", horizon).apply()   // nhớ cho lần chạy sau
                             calDz = 0f; calDy = 0f; calN = 0; calT0 = nowC
+                            if (fitOn) { fitHor = true; showFit { it.copy(hor = 1f) } }
                         } else if (nowC - calT0 >= 4 * CAL_WIN_MS) { calDz = 0f; calDy = 0f; calN = 0; calT0 = nowC }   // quá lâu không đủ mẫu (kẹt xe, cua): làm lại
                     }
                 }
@@ -687,19 +752,25 @@ class Runner(private val ctx: Context) {
         var riskSince = 0L
         var boxWords = ""
         var alertUntil = 0L
+        var movedUntil = 0L
+        var say = Triple("", "", "")
         var cautionUntil = 0L
         var lastFrameAt = SystemClock.elapsedRealtime()
         var lastRn = -1
         var rnAt = 0L
+        var delayMs = Float.NaN   // từ lúc nhận khung của cam Wi‑Fi tới lúc đưa lên màn hình (làm mượt)
+        var lastDelayLog = 0L
         var stillSince = -1L      // bắt đầu đứng yên (ms)
         idle = false
         dimNow = false
         while (run.alive) {
-            val job = frameQ.poll(100, TimeUnit.MILLISECONDS)
+            var job = frameQ.poll(100, TimeUnit.MILLISECONDS)
+            if (live) while (true) job = frameQ.poll() ?: break   // camera thật: chỉ vẽ khung mới nhất
             if (job == null) {
                 if (done.get() && frameQ.isEmpty()) break
                 // Tạm nghỉ làm mát: luồng A cố ý không đẩy khung, không phải camera treo (trước đây bị mở lại camera liên tục)
                 if (coolPause) { lastFrameAt = SystemClock.elapsedRealtime(); continue }
+                if (onAir && !lost && SystemClock.elapsedRealtime() - lastFrameAt > 1500L) lost = true
                 if (live && SystemClock.elapsedRealtime() - lastFrameAt > STALL_MS) {
                     status = "Camera treo, đang mở lại..." + ((curSrc as? UsbCamSource)?.info()?.let { " ($it)" } ?: "")
                     break
@@ -728,7 +799,8 @@ class Runner(private val ctx: Context) {
             }
             var logSpd = 0f
             var logWarn = 0f
-            var pic: Picture? = null
+            var road: Picture? = null     // dải đường, chưa có chữ
+            var pic: Picture? = null      // cho màn điện thoại
             if (r != null) {
                 val cam = Cam(job.fSrc, job.cx, job.cy, DW / job.w.toFloat())
                 // Camera thật: ưu tiên tốc độ GPS
@@ -748,9 +820,10 @@ class Runner(private val ctx: Context) {
                     srcH = job.h, hoodFrac = hoodCut, roadMode = roadMode, alertFrame = frameAlert,
                     gpsState = if (live) gps.quality() else 2,
                     camState = if (r.noAi) 2 else camState,   // không model nào chạy: không được báo là đang quét
-                    perfText = perfText, perfHot = perfCpu >= 70f)
+                    perfText = perfText, perfHot = perfCpu >= 70f, labels = false)
                 pk.endRecording()
-                pic = pk
+                road = pk
+                pic = Picture().also { p -> p.beginRecording(DW, job.bmp.height).let { it.drawPicture(pk); HudRenderer.drawMark(it) }; p.endRecording() }
                 if (r.yoloMs >= 0) lastYoloMs = r.yoloMs
                 logSpd = spd
                 logWarn = maxOf(spd, r.speedKmh)
@@ -777,7 +850,7 @@ class Runner(private val ctx: Context) {
                     " · %.0f km/h".format(logWarn)
                 // Ảnh cảnh báo cần cả HUD: ghép bitmap + Picture vào một bản sao
                 val shot = job.bmp.copy(Bitmap.Config.ARGB_8888, true)
-                pic?.let { Canvas(shot).drawPicture(it) }
+                road?.let { val c = Canvas(shot); c.drawPicture(it); HudRenderer.drawLabels(c) }
                 clips.trigger(shot, info, nowMs)
                 shot.recycle()
             }
@@ -793,7 +866,8 @@ class Runner(private val ctx: Context) {
             }
             // Xe trước đã chạy (đang đứng chờ)
             if (HudRenderer.consumeLeadMoved()) {
-                if (useVoice()) voice.say("Xe trước đã chạy", minGapMs = 10_000L) else beeper.chime()
+                if (useVoice()) voice.say("Xe trước đã chạy", minGapMs = 10_000L) else if (!mute) beeper.chime()
+                movedUntil = nowMs + 2600L
             }
             // Đứng yên hơn 3 s: giảm tải
             if (logWarn < 2f) { if (stillSince < 0L) stillSince = nowMs; idle = nowMs - stillSince > 3000L }
@@ -810,8 +884,20 @@ class Runner(private val ctx: Context) {
                 val scan = r != null && !r.noAi && camState != 2
                 val m = if (scan) HudRenderer.leadM else Float.NaN
                 box.push(BoxLink.State(m, if (lv > 0) boxWords else if (!scan) "AI chưa chạy" else if (m.isNaN()) "Đường thoáng" else HudRenderer.leadWhat.lowercase().replaceFirstChar { it.uppercase() },
-                    lv, scan, signLimit()), job.bmp, pic)
+                    lv, scan, signLimit()), job.bmp, road?.let { rd ->
+                    Picture().also { p -> p.beginRecording(DW, job.bmp.height).let { it.drawPicture(rd); HudRenderer.drawLabels(it) }; p.endRecording() } })
             }
+            // Màn lái. Câu cảnh báo giữ nguyên trong lúc dải còn hiện, vì khung hiện tại có thể đã hết nguy hiểm
+            val lvNow = if (alert) 2 else if (cautionNow) 1 else if (nowMs < movedUntil) 3 else 0
+            if (lvNow == 3) say = Triple("Xe trước đã chạy", "", "")
+            else if (lvNow > 0 && risk > 0) say = alertText(HudRenderer.riskKind, lvNow, HudRenderer.riskCls, HudRenderer.cutInLeft)
+            val ai = if (r == null) DriveView.AI_WAIT else if (r.noAi) DriveView.AI_OFF else if (camState == 2) DriveView.AI_WAIT else DriveView.AI_OK
+            val near = HudRenderer.leadM
+            val v = DriveView(if (ai != DriveView.AI_OK || near.isNaN()) -1 else near.roundToInt(), lvNow, if (lvNow > 0) say.first else "",
+                if (lvNow > 0) say.second else "", if (lvNow > 0) say.third else "", ai, signLimit(), HudRenderer.seenSign())
+            if (v != view) view = v
+            if (!onAir) { onAir = true; hadLive = true }
+            if (lost) lost = false
 
             if (capFps && !live) {
                 val now = System.nanoTime()
@@ -836,9 +922,13 @@ class Runner(private val ctx: Context) {
                 frame = job.bmp
             }
             shown++
+            if (job.rxMs > 0L) {
+                val ms = (SystemClock.elapsedRealtime() - job.rxMs).toFloat()
+                delayMs = if (delayMs.isNaN()) ms else delayMs * 0.9f + ms * 0.1f
+            }
             val flashOn = alert && ((job.ptsUs / 150_000L) % 2L == 0L)
             if (alertFlash != flashOn) alertFlash = flashOn
-            if (alert && !useVoice()) beeper.beep()
+            if (alert && !mute && !useVoice()) beeper.beep()
 
             val t = SystemClock.elapsedRealtime()
             if (t - lastStatus >= STATUS_MS) {
@@ -850,6 +940,15 @@ class Runner(private val ctx: Context) {
                 sb.append(" | hiển thị ").append("%.0f".format(fps)).append(" fps")
                 if (r != null) {
                     sb.append(" | suy luận #").append(r.n).append(" | NPU ").append(r.npuMs).append(" ms")
+                }
+                if (!delayMs.isNaN()) {
+                    // Không gồm độ trễ cố định bên trong camera (LANE không đo được), chỉ gồm phần app và mạng
+                    val d = "trễ mạng ${job.lagMs} ms + xử lý ${delayMs.roundToInt()} ms"
+                    sb.append(" | ").append(d)
+                    if (t - lastDelayLog >= 10_000L) {
+                        lastDelayLog = t
+                        DashcamLog.add("$d, %.0f hình/s, ".format(fps) + ((curSrc as? NetStreamSource)?.health() ?: ""))
+                    }
                 }
                 sb.append(" | CPU ").append(job.prepMs).append(" ms")
                 if (lastYoloMs >= 0) sb.append(" | YOLO ").append(lastYoloMs).append(" ms")
@@ -917,7 +1016,7 @@ class Runner(private val ctx: Context) {
 
     fun start() { useCamera = false; wantCamera = false; launch() }
     // Giữ dịch vụ nền camera suốt lúc chạy: tắt màn hình / chuyển app khác (Android Auto) camera vẫn chạy
-    fun startCamera() { useCamera = true; wantCamera = true; HudFgService.startIfVisible(ctx); if (!running) status = "Đang mở camera..."; launch() }
+    fun startCamera() { useCamera = true; videoOn = false; hadLive = false; wantCamera = true; HudFgService.startIfVisible(ctx); if (!running) status = "Đang mở camera..."; launch() }
 
     private fun openSource(live: Boolean, uri: Uri?, run: Run): FrameSource {
         if (!live) return VideoDecoder(ctx, uri!!)
@@ -935,6 +1034,7 @@ class Runner(private val ctx: Context) {
         if (!live && uri == null) { status = "Chưa chọn video"; return }
         if (running) return
         running = true
+        onAir = false; lost = false; view = DriveView()
         val run = Run(++gen)
         val prev = worker
         alertFlash = false
@@ -1034,6 +1134,7 @@ class Runner(private val ctx: Context) {
                 if (run.current) {
                     alertFlash = false
                     cautionOn = false
+                    onAir = false; lost = false; view = DriveView()
                     // Tự mở lại camera (chờ lâu dần nếu lỗi liên tục)
                     if (live && wantCamera) {
                         val ranMs = SystemClock.elapsedRealtime() - startedAt
