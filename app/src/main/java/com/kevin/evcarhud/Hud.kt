@@ -663,7 +663,8 @@ object HudRenderer {
         gpsState: Int = 0,               // icon GPS: 0 tốt, 1 yếu, 2 mất
         camState: Int = 0,               // icon CAMERA: 0 tốt, 1 chậm, 2 mất kết quả nhận diện
         perfText: String = "",           // góc trái dưới, trên vạch capo: nhiệt CPU, pin, nhịp comma / YOLOX
-        perfHot: Boolean = false         // CPU >= 70°C: dòng trên chuyển đỏ
+        perfHot: Boolean = false,        // CPU >= 70°C: dòng trên chuyển đỏ
+        labels: Boolean = true           // false: chỉ vẽ mặt đường, phần chữ vẽ riêng bằng drawLabels / drawMark
     ): Int {
         if (o.size < 2054) return 0
         val k = w / 1280f
@@ -675,12 +676,6 @@ object HudRenderer {
         val show = !reflect
         if (reflect) canvas.drawColor(0xFF000000.toInt())
 
-        // Vùng capo: tô tối + vạch mảnh để biết phần nào đang bị bỏ qua; lớp vẽ đường chỉ vẽ phía trên vạch này
-        if (show && hoodFrac > 0f) {
-            canvas.drawRect(0f, hoodYd, w.toFloat(), imgH * cam.scale, hoodFill)
-            hoodLine.strokeWidth = 2f * k
-            canvas.drawLine(0f, hoodYd, w.toFloat(), hoodYd, hoodLine)
-        }
         canvas.save()
         canvas.clipRect(0f, 0f, w.toFloat(), hoodYd)
 
@@ -939,33 +934,82 @@ object HudRenderer {
             val gd = if (d === leadDet) lx else objDist(cam, d)
             return if (vEgo >= WARN_MIN_SPEED && gd < safeGap) CAUTION_C else SAFE_C
         }
-        // Chỉ vẽ MỘT hộp: vật gần nhất trên đường đi phía trước (hoặc xe dẫn đầu). Cảnh báo vẫn tính mọi vật,
-        // chỉ bớt hộp cho đỡ rối mắt (nhiệt không đổi: YOLO vẫn quét cả khung như cũ)
-        if (show) {
-            val one = nearDet ?: leadDet
-            if (one != null) drawFocus(canvas, one, cam.scale, k, true, stateColor(one))
+        // Số hiện ra là vật gần nhất trên đường đi, đúng vật mà cảnh báo đang xét. Trước đây chỉ lấy xe dẫn đầu của comma.ai,
+        // nên tắt comma.ai là số luôn "--" dù YOLOX vẫn thấy xe phía trước.
+        val shown = riskDist.takeIf { !it.isNaN() && it < 200f } ?: Float.NaN
+        val seen = nearDet
+        val what = when {
+            shown.isNaN() -> "KHOẢNG CÁCH"
+            seen != null -> if (seen.cls == 0) "NGƯỜI / XE MÁY" else clsName(seen.cls).uppercase()
+            else -> "XE PHÍA TRƯỚC"
         }
+        leadM = shown; leadWhat = what; leadLevel = level
+        if (sign != null) { seenCls = sign.cls; seenAt = SystemClock.elapsedRealtime() }
+
+        // Chỉ khoanh MỘT vật: gần nhất trên đường đi phía trước (hoặc xe dẫn đầu). Cảnh báo vẫn tính mọi vật,
+        // chỉ bớt hộp cho đỡ rối mắt (nhiệt không đổi: YOLO vẫn quét cả khung như cũ)
+        val one = nearDet ?: leadDet
+        last = Labels(w, k, cam.scale, hoodFrac, hoodYd, imgH * cam.scale, alertFrame, animSec, roadMode, gpsState, camState, level, shown, what,
+            modeGap(roadMode, warnSpeedKmh), signLimit, perfText, perfHot, one, if (one != null) stateColor(one) else 0)
+        if (labels) drawLabels(canvas)
+        return level
+    }
+
+    // Kết quả khung vừa tính, để vẽ chữ sau hoặc vẽ hai kiểu: màn điện thoại (chữ do Drive.kt lo) và ảnh gửi sang box / ảnh cảnh báo
+    private class Labels(val w: Int, val k: Float, val scale: Float, val hoodFrac: Float, val hoodYd: Float, val frameBot: Float, val alertFrame: Int, val animSec: Float,
+                         val roadMode: Int, val gpsState: Int, val camState: Int, val level: Int, val shown: Float, val what: String,
+                         val gap: Float, val signLimit: Int, val perfText: String, val perfHot: Boolean, val one: Detection?, val oneColor: Int)
+    private var last: Labels? = null
+
+    // Biển STOP (11) hoặc đèn giao thông (9) vừa thấy trong vài giây qua, -1 nếu không có
+    fun seenSign(): Int = if (seenCls >= 0 && SystemClock.elapsedRealtime() - seenAt < SEEN_MS) seenCls else -1
+
+    // Màn điện thoại: khung khoanh vật nguy hiểm, chỉ hiện khi đang cảnh báo, thu từ ngoài vào có nhún
+    private var markSince = 0L
+    private var markHeld: Detection? = null
+    private val markLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    fun drawMark(canvas: Canvas) {
+        val v = last ?: return
+        if (v.alertFrame <= 0) { markSince = 0L; markHeld = null; return }
+        val now = SystemClock.elapsedRealtime()
+        if (markSince == 0L) markSince = now
+        v.one?.let { markHeld = it }
+        val d = markHeld ?: return
+        if (reflect) return
+        val t = (now - markSince) / 1000f
+        val x = (t / 0.38f).coerceIn(0f, 1f) - 1f
+        val back = 1f + 2.9f * x * x * x + 1.9f * x * x          // nảy quá một chút rồi về chỗ
+        val g = (10f + (1f - back) * 66f) * v.k
+        markLine.color = if (v.alertFrame >= 2) 0xFFD3112B.toInt() else 0xFFFFC400.toInt()
+        markLine.alpha = (255 * (t / 0.15f).coerceIn(0f, 1f)).toInt()
+        markLine.strokeWidth = 7f * v.k
+        val rad = 14f * v.k + g / 3f
+        canvas.drawRoundRect(RectF(d.x1 * v.scale - g, d.y1 * v.scale - g, d.x2 * v.scale + g, d.y2 * v.scale + g), rad, rad, markLine)
+    }
+
+    // Lớp chữ đầy đủ cho nơi chỉ nhận ảnh: ô LANE trên box và ảnh xem lại cảnh báo
+    fun drawLabels(canvas: Canvas) {
+        val v = last ?: return
+        val w = v.w; val k = v.k; val hoodYd = v.hoodYd; val level = v.level; val shown = v.shown; val what = v.what; val signLimit = v.signLimit
+        val hasNear = !shown.isNaN()
+        // Vùng capo: tô tối + vạch mảnh để biết phần nào đang bị bỏ qua
+        if (!reflect && v.hoodFrac > 0f) {
+            canvas.drawRect(0f, hoodYd, w.toFloat(), v.frameBot, hoodFill)
+            hoodLine.strokeWidth = 2f * k
+            canvas.drawLine(0f, hoodYd, w.toFloat(), hoodYd, hoodLine)
+        }
+        if (!reflect && v.one != null) drawFocus(canvas, v.one, v.scale, k, true, v.oneColor)
 
         // Viền cảnh báo: mảnh, bao cả khung hình từ mép trên xuống vạch capo (vùng capo là vùng chết, không tính)
-        drawAlertFrame(canvas, w, 0f, hoodYd, k, alertFrame, animSec)
+        drawAlertFrame(canvas, w, 0f, hoodYd, k, v.alertFrame, v.animSec)
 
         // ---- Dải trên cùng: trái = chế độ đường + GPS + CAMERA, giữa = khoảng cách vật phía trước ----
         drawTopShade(canvas, w, k)
-        drawStatusBar(canvas, 236f * k, 50f * k, k, roadMode, gpsState, camState)
+        drawStatusBar(canvas, 236f * k, 50f * k, k, v.roadMode, v.gpsState, v.camState)
 
         // Giữa: khoảng cách số to; màu theo mức cảnh báo
         val midX = w / 2f
         val distColor = when (level) { 2 -> 0xFFFF5252.toInt(); 1 -> 0xFFFFC107.toInt(); else -> 0xFFFFFFFF.toInt() }
-        // Số hiện ra là vật gần nhất trên đường đi, đúng vật mà cảnh báo đang xét. Trước đây chỉ lấy xe dẫn đầu của comma.ai,
-        // nên tắt comma.ai là số luôn "--" dù YOLOX vẫn thấy xe phía trước.
-        val shown = riskDist.takeIf { !it.isNaN() && it < 200f } ?: Float.NaN
-        val hasNear = !shown.isNaN()
-        val seen = nearDet
-        val what = when {
-            hasNear && seen != null -> if (seen.cls == 0) "NGƯỜI / XE MÁY" else clsName(seen.cls).uppercase()
-            hasNear -> "XE PHÍA TRƯỚC"
-            else -> "KHOẢNG CÁCH"
-        }
         label(canvas, what, midX, 74f * k, 26f * k, 0xFFF2F6F8.toInt(), Paint.Align.CENTER, medium)
         tBig.typeface = bold
         tBig.textAlign = Paint.Align.CENTER
@@ -976,8 +1020,7 @@ object HudRenderer {
         val numW = tBig.measureText(num)
         if (hasNear) label(canvas, "m", midX + numW / 2f + 10f * k, 220f * k, 40f * k, 0xFFDDE4E8.toInt(), Paint.Align.LEFT, medium)
         // Cao tốc: nhắc khoảng cách tối thiểu đang áp dụng
-        val g = modeGap(roadMode, warnSpeedKmh)
-        leadM = shown; leadWhat = what; leadLevel = level
+        val g = v.gap
         if (g > 0f) label(canvas, "TỐI THIỂU ${g.roundToInt()} m", midX, 262f * k, 20f * k, 0xFFB8C4CC.toInt(), Paint.Align.CENTER, medium)
 
         // Biển giới hạn: chỗ cố định bên phải số khoảng cách (số đổi 1 -> 3 chữ số biển không nhảy).
@@ -985,18 +1028,15 @@ object HudRenderer {
         val limR = 72f * k
         val signX = midX + 250f * k
         if (signLimit > 0) drawLimitSign(canvas, signX, 160f * k, limR, signLimit)
-        if (sign != null) { seenCls = sign.cls; seenAt = SystemClock.elapsedRealtime() }
-        if (seenCls >= 0 && SystemClock.elapsedRealtime() - seenAt < SEEN_MS) {
+        if (seenSign() >= 0) {
             drawSeenSign(canvas, signX, if (signLimit > 0) 160f * k + limR + 52f * k else 160f * k, 44f * k, seenCls, k)
         }
-        val frameBot = imgH * cam.scale
         // Hiệu năng máy: chữ trắng nhỏ có bóng, góc trái ngay trên vạch capo
-        if (perfText.isNotEmpty()) {
+        if (v.perfText.isNotEmpty()) {
             tSmall.setShadowLayer(4f * k, 0f, 0f, 0xCC000000.toInt())
-            label(canvas, perfText, 24f * k, min(hoodYd, frameBot) - 12f * k, 24f * k,
-                if (perfHot) 0xFFFF5252.toInt() else 0xFFFFFFFF.toInt(), Paint.Align.LEFT, medium)
+            label(canvas, v.perfText, 24f * k, min(hoodYd, v.frameBot) - 12f * k, 24f * k,
+                if (v.perfHot) 0xFFFF5252.toInt() else 0xFFFFFFFF.toInt(), Paint.Align.LEFT, medium)
             tSmall.clearShadowLayer()
         }
-        return level
     }
 }
