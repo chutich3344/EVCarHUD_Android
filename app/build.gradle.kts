@@ -92,7 +92,7 @@ dependencies {
 
     testImplementation(libs.junit)
     // Chạy bộ tính khoảng cách / cảnh báo trên máy build, không cần điện thoại
-    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("org.robolectric:robolectric:4.18.1")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))
