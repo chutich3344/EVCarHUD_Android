@@ -146,6 +146,8 @@ class DrivingEngine(private val context: Context) {
     private lateinit var desireT: OnnxTensor
     private lateinit var trafficT: OnnxTensor
     private lateinit var actionT: OnnxTensor
+    var onNpu = false
+        private set
     private val inBuf: ByteBuffer = ByteBuffer.allocateDirect(Preprocess.INPUT_SIZE)
 
     // Có trong assets thì chép ra, không thì tải từ máy chủ (chỉ lần đầu, khi chưa có cache NPU)
@@ -193,6 +195,7 @@ class DrivingEngine(private val context: Context) {
             try {
                 session = env.createSession(ctxFile.absolutePath, options(false, ctxFile))
                 created = true
+                onNpu = true
             } catch (e: Throwable) {
                 // Cache hỏng hoặc không tương thích: xóa và biên dịch lại từ model gốc
                 Log.w("ModelInfo", "QNN cache lỗi, biên dịch lại", e)
@@ -200,7 +203,16 @@ class DrivingEngine(private val context: Context) {
             }
         }
         if (!created) {
-            session = env.createSession(ensureModelFile().absolutePath, options(true, ctxFile))
+            val mf = ensureModelFile()
+            session = try {
+                env.createSession(mf.absolutePath, options(true, ctxFile)).also { onNpu = true }
+            } catch (e: Throwable) {
+                // Máy không có NPU phù hợp: bản nhẹ chạy tạm bằng CPU. Bản lớn (756MB) quá nặng cho CPU nên báo lỗi.
+                ctxFile.delete()
+                if (!small) throw e
+                Log.w("ModelInfo", "comma.ai không chạy được trên NPU, dùng CPU", e)
+                env.createSession(mf.absolutePath, OrtSession.SessionOptions())
+            }
         }
         desireT = floatTensor(FloatArray(8), longArrayOf(8))
         // Xe lái bên trái, đi bên phải đường (Việt Nam) = (1, 0)

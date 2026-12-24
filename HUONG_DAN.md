@@ -1,3 +1,5 @@
+> **Nhánh lane/adas-only (24/12/2026):** LANE chỉ còn ADAS. Các mục bản đồ, chỉ đường, HERE, VietMap, trạm sạc, thời tiết, đồng hồ tốc độ, Android Auto và Cloudflare Worker bên dưới không còn áp dụng. Các mục camera, che capo, cảnh báo, nhiệt và huấn luyện YOLOX vẫn dùng. `MainActivity.kt` đã tách thêm `Runner.kt` và `LaneUi.kt`. App mới tên gói là `com.evcarhud.lane`, cài song song với app cũ, nhật ký chép vào `Download/LANE`.
+
 # EVCarHUD – thay đổi sau buổi test 19/10
 
 File đã sửa: `MainActivity.kt`, `Hud.kt`, `CameraSource.kt`.
@@ -76,7 +78,7 @@ Khi cắm camera lần đầu Android sẽ hỏi quyền truy cập USB, bấm C
 
 Trong ⚙ → **Nguồn camera** → **Hành trình Wi‑Fi**, nhập địa chỉ luồng rồi **Chạy camera**. Không cần thư viện ngoài.
 
-- `rtsp://…` : RTSP qua TCP, H.264 hoặc H.265, giải mã phần cứng. Có mật khẩu thì ghi `rtsp://user:pass@192.168.1.254/…`.
+- `rtsp://…` : RTSP qua TCP, camera không nhận thì tự chuyển UDP, H.264 hoặc H.265, giải mã phần cứng. Có mật khẩu thì ghi `rtsp://user:pass@192.168.1.254/…`.
 - `http://…` : luồng MJPEG (nhiều camera chip Novatek, thường `http://192.168.1.254:8192`).
 - Mặc định điền `rtsp://192.168.0.1:554/livestream/12`: luồng xem trước của camera 70mai (Xiaomi) M300, nhiều khả năng dùng chung cho M310 / M310 Plus. Không cần mật khẩu, nhưng độ phân giải thấp (khoảng 360p).
 - Camera chip Novatek (nhiều hãng khác) thường dùng `rtsp://192.168.1.254/xxx.mov`.

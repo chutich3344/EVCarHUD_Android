@@ -1,0 +1,109 @@
+package com.kevin.evcarhud
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import java.io.DataInputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+// Phần gửi sang box: đúng mã mới được nối, không xin thì không gửi ảnh, không gửi số cũ
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [34])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class BoxLinkTest {
+    private val port = ServerSocket(0).use { it.localPort }
+    private lateinit var link: BoxLink
+    private val open = ArrayList<Socket>()
+
+    @Before fun up() {
+        link = BoxLink(RuntimeEnvironment.getApplication().getSharedPreferences("t", Context.MODE_PRIVATE), port)
+        link.idleNote = { "Camera trên LANE đang tắt" }
+        link.start()
+    }
+    @After fun down() { open.forEach { it.close() }; link.stop() }
+
+    private fun join(code: String): Pair<Socket, Int> {
+        val s = Socket(InetAddress.getLoopbackAddress(), port).also { open.add(it) }
+        s.soTimeout = 3000
+        val i = DataInputStream(s.getInputStream())
+        val hello = ByteArray(5); i.readFully(hello); assertArrayEquals(BoxLink.HELLO, hello)
+        val nonce = ByteArray(16); i.readFully(nonce)
+        s.getOutputStream().write(BoxLink.proof(code, "box", nonce))
+        val r = i.read()
+        if (r == 'O'.code) { val back = ByteArray(32); i.readFully(back); assertArrayEquals(BoxLink.proof(code, "phone", nonce), back) }
+        return s to r
+    }
+
+    private fun next(s: Socket): Pair<Char, ByteArray> {
+        val i = DataInputStream(s.getInputStream())
+        val t = i.read().toChar()
+        return t to ByteArray(i.readInt()).also { i.readFully(it) }
+    }
+
+    private fun push(m: Float, level: Int, bmp: Bitmap = Bitmap.createBitmap(64, 36, Bitmap.Config.ARGB_8888).also { it.eraseColor(Color.RED) }) =
+        link.push(BoxLink.State(m, "Giữ khoảng cách", level, true, 0), bmp, null)
+
+    @Test fun wrongCodeIsRefusedThenLocked() {
+        val bad = if (link.code == "111111") "222222" else "111111"
+        repeat(5) { assertEquals('N'.code, join(bad).second) }
+        assertEquals("đang khoá thì mã đúng cũng phải chờ", 'W'.code, join(link.code).second)
+        assertFalse(link.connected)
+    }
+
+    @Test fun pictureOnlyWhenAsked() {
+        val (s, r) = join(link.code)
+        assertEquals('O'.code, r)
+        val first = JSONObject(String(next(s).second))
+        assertFalse(first.getBoolean("run"))
+        assertEquals("Camera trên LANE đang tắt", first.getString("say"))
+        push(18.26f, 1)
+        repeat(4) { push(18.26f, 1); assertEquals('S', next(s).first) }
+        s.getOutputStream().write('P'.code)
+        var pictures = 0; var last = JSONObject()
+        repeat(12) {
+            push(18.26f, 1)
+            val (t, body) = next(s)
+            if (t == 'P') { pictures++; val b = BitmapFactory.decodeByteArray(body, 0, body.size); assertEquals(64, b.width); assertTrue(Color.red(b.getPixel(30, 20)) > 200) }
+            else last = JSONObject(String(body))
+        }
+        assertEquals("mỗi lần xin đúng một ảnh", 1, pictures)
+        assertEquals(18.2, last.getDouble("dist"), 0.01)
+        assertEquals(1, last.getInt("level"))
+    }
+
+    @Test fun oldNumbersAreDropped() {
+        val (s, _) = join(link.code)
+        push(9f, 2)
+        android.os.SystemClock.sleep(1600)
+        var o = JSONObject()
+        repeat(12) { o = JSONObject(String(next(s).second)) }
+        assertFalse(o.getBoolean("run"))
+        assertFalse(o.has("dist"))
+    }
+
+    @Test fun newCodeDropsTheBox() {
+        val old = link.code
+        val (s, _) = join(old)
+        next(s)
+        link.changeCode()
+        assertTrue(runCatching { repeat(50) { next(s) } }.isFailure)
+        if (link.code != old) assertEquals('N'.code, join(old).second)
+        assertEquals('O'.code, join(link.code).second)
+    }
+}

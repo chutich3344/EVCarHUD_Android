@@ -3,12 +3,10 @@ package com.kevin.evcarhud
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.Picture
 import android.graphics.PointF
 import android.graphics.LinearGradient
 import android.graphics.RectF
 import android.graphics.Shader
-import android.graphics.SweepGradient
 import android.graphics.Typeface
 import android.os.SystemClock
 import kotlin.math.abs
@@ -35,13 +33,13 @@ object HudRenderer {
     @Volatile var camH = 1.22f
     // Chế độ phản chiếu kính lái: nền đen, không vẽ hình camera / làn / hộp, chỉ chữ số và viền cảnh báo (UI lật gương)
     @Volatile var reflect = false
-    // Cho Android Auto: bật thì mỗi khung ghi thêm lớp cảnh riêng (lastScene); số liệu xe phía trước của khung gần nhất
-    @Volatile var wantScene = false
-    @Volatile var lastScene: Picture? = null
+    // Kết quả của khung gần nhất, cho nơi khác đọc (gửi sang box): khoảng cách vật gần nhất trên đường đi (NaN = không có), loại, mức cảnh báo
     @Volatile var leadM = Float.NaN
+        private set
     @Volatile var leadWhat = ""
-    @Volatile var leadGap = 0f
+        private set
     @Volatile var leadLevel = 0
+        private set
     private const val FOCUS_RANGE_M = 60f   // chỉ làm nổi bật đối tượng trong tầm này (m)
     private const val WARN_MIN_SPEED = 2f      // m/s (~7 km/h): xe đứng yên thì không cảnh báo
     private const val WARN_MIN_DIST = 4f        // m: khoảng cách bám đuôi tối thiểu (chỉ áp dụng khi chạy nhanh)
@@ -51,9 +49,6 @@ object HudRenderer {
     private const val MIN_CLOSING = 0.3f        // m/s: tốc độ áp sát tối thiểu để tính là "đang lao tới"
     private const val TTC_DANGER = 1.8f         // s: dưới mức này -> nguy hiểm (tiếng tít + viền đỏ)
     private const val TTC_CAUTION = 3.5f        // s: dưới mức này -> chú ý (chỉ viền vàng, không tiếng)
-    private const val TTC_DANGER_JAM = 1.2f     // s: khi Waze báo kẹt xe phía trước và đang bò -> ngưỡng chặt hơn (đỡ báo nhầm)
-    private const val TTC_CAUTION_JAM = 2.5f
-    private const val NEAR_DIST_JAM = 1.0f
     private const val SIGN_MIN_H = 0.035f      // chiều cao tối thiểu của biển/đèn so với chiều cao ảnh
     private const val NEAR_DIST = 1.5f          // m: quá gần mà vẫn đang áp sát -> nguy hiểm
     private const val TIGHT_MARGIN = 0.15f      // nới dải quỹ đạo khi xét vật cản KHÔNG phải xe dẫn đầu (xe máy chạy sát bên không tính)
@@ -111,15 +106,12 @@ object HudRenderer {
     private var seenCls = -1                     // biển STOP / đèn giao thông camera vừa thấy
     private var seenAt = 0L
     private const val SEEN_MS = 4000L
-    private const val BOT_Y = 578f      // đáy ô bản đồ / hướng rẽ và cụm tốc độ (khung 1280)
     fun consumeLeadMoved(): Boolean { val v = leadMovedFlag; leadMovedFlag = false; return v }
     // Biển giới hạn tốc độ đọc được (model YOLO riêng có lớp biển tốc độ); 0 = chưa thấy
     @Volatile var signLimit = 0
         private set
     @Volatile var signAtMs = 0L
         private set
-    // Xoá giới hạn đọc từ biển (khi rẽ sang đường khác)
-    fun clearSignLimit() { signLimit = 0 }
     // Cho hiệu chỉnh chiều cao camera: khoảng cách theo điểm tiếp đất của xe phía trước ở khung gần nhất (NaN nếu không có)
     @Volatile var calibGround = Float.NaN
         private set
@@ -228,35 +220,12 @@ object HudRenderer {
     private val badgeNum = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.DEFAULT_BOLD; color = 0xFFFFFFFF.toInt(); textAlign = Paint.Align.CENTER
     }
-    private val badgeSub = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.DEFAULT_BOLD; color = 0xFFB0B0B0.toInt(); textAlign = Paint.Align.CENTER
-    }
     private val limitText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.DEFAULT_BOLD; color = 0xFF202020.toInt(); textAlign = Paint.Align.CENTER
-    }
-    private val clockPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.DEFAULT_BOLD; color = 0xFFFFFFFF.toInt()
-    }
-    private val streetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.DEFAULT_BOLD; color = 0xFF90CAF9.toInt()
     }
     private val bracketLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFFFC107.toInt(); style = Paint.Style.STROKE
         strokeCap = Paint.Cap.SQUARE; strokeJoin = Paint.Join.MITER
-    }
-    private val bigText = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD }
-    private val bannerP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER }
-    private val smallText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.DEFAULT_BOLD; color = 0xFF9BE89B.toInt()
-    }
-    private val subText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.DEFAULT_BOLD; color = 0xFFFFFFFF.toInt()
-    }
-    private val labelText = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD }
-    private val panelLabel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.DEFAULT_BOLD
-        color = 0xFFFFC107.toInt()
-        textAlign = Paint.Align.RIGHT
     }
 
     private fun classColor(c: Int): Int = when (c) {
@@ -267,196 +236,7 @@ object HudRenderer {
         else -> 0xFFC6FF00.toInt() // xe đạp
     }
 
-    // ---- Làn vàng AR khi sắp rẽ (giống trang giả lập ar_lane) ----
-    private const val AR_RANGE_M = 150
-    private val arFill = fillP(0xFFFFC107)
-    private val arEdge = stroke(0xFFFFE066)
-    @Volatile var arArrows = true      // kiểu báo rẽ: true = mũi tên xanh, false = làn vàng
-    private val arrFill = fillP(0xFF3EE07A)
-    private val arrRim = stroke(0xFFC4FFD6)
-    private val arGlow = stroke(0x40FFD54F)
-    private val arDot = fillP(0x80FFE066)
-    private val arChev = fillP(0xF2FFFFFF)
-
-    // Tuyến trên mặt đường (lat: ngang, phải dương; fwd: phía trước, m): thẳng tới chỗ rẽ rồi cong. null = không vẽ (đi thẳng, vòng xuyến, tới nơi)
-    private fun arLanePath(code: Int, dist: Float): List<FloatArray>? {
-        val p = ArrayList<FloatArray>()
-        val z0 = 3.2f
-        val zt = max(z0 + 1f, dist)
-        var z = z0
-        while (z < zt) { p.add(floatArrayOf(0f, z)); z += 0.5f }
-        fun arc(r: Float, deg: Float, side: Float) {
-            val a = Math.toRadians(deg.toDouble()).toFloat()
-            for (i in 0..40) {
-                val t = a * i / 40f
-                p.add(floatArrayOf(side * (r - r * cos(t)), zt + r * sin(t)))
-            }
-            val ex = side * (r - r * cos(a)); val ez = zt + r * sin(a)
-            val dx = side * sin(a); val dz = cos(a)
-            for (s in 1..40) p.add(floatArrayOf(ex + dx * s, ez + dz * s))
-        }
-        when (code) {
-            3 -> arc(7f, 90f, 1f)
-            2 -> arc(13f, 90f, -1f)
-            5, 14, 16 -> arc(25f, 32f, 1f)
-            4, 13, 15 -> arc(25f, 32f, -1f)
-            7 -> arc(6f, 135f, 1f)
-            6 -> arc(10f, 135f, -1f)
-            8 -> {                       // quay đầu (bên trái)
-                val r = 4.5f
-                for (i in 0..50) {
-                    val t = (Math.PI * i / 50).toFloat()
-                    p.add(floatArrayOf(-(r - r * cos(t)), zt + r * sin(t)))
-                }
-                var s = 1
-                while (s <= 25 && zt - s >= max(4f, zt - 14f)) { p.add(floatArrayOf(-2f * r, zt - s)); s++ }
-            }
-            else -> return null
-        }
-        val q = ArrayList<FloatArray>()
-        for (a in p) { if (a[1] < 3.2f && q.size > 5) break; q.add(a) }
-        return q
-    }
-
-    private fun drawArLane(canvas: Canvas, cam: Cam, p: List<FloatArray>, dist: Float, animSec: Float, k: Float) {
-        val h = camH
-        fun pr(lat: Float, fwd: Float) = proj(cam, fwd, lat, h)
-        // Mép trái / phải của dải rộng 3,2 m
-        val wd = 1.6f
-        val l = ArrayList<PointF>(); val r = ArrayList<PointF>()
-        for (i in p.indices) {
-            val a = p[max(0, i - 1)]; val b = p[min(p.size - 1, i + 1)]
-            var dx = b[0] - a[0]; var dz = b[1] - a[1]
-            val n = kotlin.math.hypot(dx, dz).takeIf { it > 0f } ?: 1f
-            dx /= n; dz /= n
-            val pl = pr(p[i][0] - dz * wd, p[i][1] + dx * wd)
-            val pq = pr(p[i][0] + dz * wd, p[i][1] - dx * wd)
-            if (pl == null || pq == null) { if (l.size > 1) break else { l.clear(); r.clear(); continue } }
-            l.add(pl); r.add(pq)
-        }
-        if (l.size < 2) return
-        var top = Float.MAX_VALUE; var bot = 0f
-        for (q in l) { top = min(top, q.y); bot = max(bot, q.y) }
-        for (q in r) { top = min(top, q.y); bot = max(bot, q.y) }
-        if (bot - top < 1f) bot = top + 1f
-        arFill.shader = LinearGradient(0f, bot, 0f, top,
-            intArrayOf(0x57FFC107, 0x2EFFC107, 0x0FFFC107), floatArrayOf(0f, 0.7f, 1f), Shader.TileMode.CLAMP)
-        polygon(canvas, l, r, arFill)
-        // Viền sáng: lớp quầng rộng mờ + nét đậm
-        val el = pathOf(l); val er = pathOf(r)
-        arGlow.strokeWidth = 12f * k; arEdge.strokeWidth = 4f * k
-        arGlow.strokeJoin = Paint.Join.ROUND; arEdge.strokeJoin = Paint.Join.ROUND
-        canvas.drawPath(el, arGlow); canvas.drawPath(er, arGlow)
-        canvas.drawPath(el, arEdge); canvas.drawPath(er, arEdge)
-
-        // Mũi tên (chevron) trắng trên mặt đường, chạy dọc tuyến 9 m/s, cách nhau 6 m
-        val cum = FloatArray(p.size)
-        for (i in 1 until p.size) cum[i] = cum[i - 1] + kotlin.math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1])
-        val tot = cum[p.size - 1]
-        // Lưới chấm trên mặt làn (mỗi 0,7 m dọc, 0,3 m ngang, tới 60 m)
-        var di = 1
-        var d = 0f
-        while (d < min(tot, dist + 40f)) {
-            while (di < p.size - 1 && cum[di] < d) di++
-            val a = p[di - 1]; val b = p[di]
-            val seg = (cum[di] - cum[di - 1]).takeIf { it > 0f } ?: 1f
-            val f = (d - cum[di - 1]) / seg
-            val x = a[0] + (b[0] - a[0]) * f; val z = a[1] + (b[1] - a[1]) * f
-            val dx = (b[0] - a[0]) / seg; val dz = (b[1] - a[1]) / seg
-            d += 0.7f
-            if (z < 3.3f || z > 60f) continue
-            val rad = cam.f * 0.022f / z * cam.scale
-            if (rad < 0.5f) continue
-            var o = -1.35f
-            while (o <= 1.36f) {
-                val q = pr(x + dz * o, z - dx * o)
-                if (q != null) canvas.drawCircle(q.x, q.y, rad, arDot)
-                o += 0.3f
-            }
-        }
-        val sp = 6f
-        var s = (animSec * 9f) % sp
-        var i = 1
-        val chev = Path()
-        while (s < min(tot, dist + 40f)) {
-            while (i < p.size - 1 && cum[i] < s) i++
-            val a = p[i - 1]; val b = p[i]
-            val seg = (cum[i] - cum[i - 1]).takeIf { it > 0f } ?: 1f
-            val f = (s - cum[i - 1]) / seg
-            val x = a[0] + (b[0] - a[0]) * f; val z = a[1] + (b[1] - a[1]) * f
-            val dx = (b[0] - a[0]) / seg; val dz = (b[1] - a[1]) / seg
-            s += sp
-            if (z < 3.3f) continue
-            val nx = dz; val nz = -dx
-            val len = 1.3f; val w = 0.85f; val th = 0.5f
-            val tip = floatArrayOf(x + dx * len, z + dz * len)
-            val cl = floatArrayOf(x - dx * 0.2f + nx * w, z - dz * 0.2f + nz * w)
-            val cr = floatArrayOf(x - dx * 0.2f - nx * w, z - dz * 0.2f - nz * w)
-            val pts = listOf(cl, tip, cr,
-                floatArrayOf(cr[0] + dx * th, cr[1] + dz * th),
-                floatArrayOf(tip[0] - dx * th, tip[1] - dz * th),
-                floatArrayOf(cl[0] + dx * th, cl[1] + dz * th)).map { pr(it[0], it[1]) }
-            if (pts.any { it == null }) continue
-            chev.reset()
-            pts.forEachIndexed { j, q -> if (j == 0) chev.moveTo(q!!.x, q.y) else chev.lineTo(q!!.x, q.y) }
-            chev.close()
-            val fade = ((dist + 30f - z) / 30f).coerceIn(0f, 1f)
-            arChev.alpha = (242 * fade).toInt()
-            canvas.drawPath(chev, arChev)
-        }
-    }
-
-    // Kiểu báo rẽ "mũi tên xanh": mũi tên to gần bằng bề ngang làn, nối đuôi theo tuyến rẽ, sáng lần lượt chạy tới.
-    // Đoạn đi thẳng nằm trên mặt đường; đoạn quẹo ngang thì dựng đứng lên (camera thấp, nằm sát đất ở chỗ rẽ sẽ bẹp thành vạch)
-    private fun drawArArrows(canvas: Canvas, cam: Cam, p: List<FloatArray>, dist: Float, animSec: Float, k: Float) {
-        if (p.size < 2) return
-        val cum = FloatArray(p.size)
-        for (i in 1 until p.size) cum[i] = cum[i - 1] + kotlin.math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1])
-        val tot = min(cum[p.size - 1], dist + 40f)
-        val sp = 3f; val len = 1.7f; val wd = 1.2f; val th = 1f
-        val us = floatArrayOf(-0.3f, len, -0.3f, -0.3f + th, len - th, -0.3f + th)
-        val vs = floatArrayOf(wd, 0f, -wd, -wd, 0f, wd)
-        val chev = Path()
-        var s = 1.5f; var n = 0; var i = 1
-        while (s < tot - 1f) {
-            while (i < p.size - 1 && cum[i] < s) i++
-            val a = p[i - 1]; val b = p[i]
-            val seg = (cum[i] - cum[i - 1]).takeIf { it > 0f } ?: 1f
-            val f0 = (s - cum[i - 1]) / seg
-            val x = a[0] + (b[0] - a[0]) * f0; val z = a[1] + (b[1] - a[1]) * f0
-            val dx = (b[0] - a[0]) / seg; val dz = (b[1] - a[1]) / seg
-            val cur = s; val idx = n
-            s += sp; n++
-            if (z < 3.6f) continue
-            val up = min(1f, abs(dx) * 1.5f)      // 0 = nằm trên đất, 1 = dựng đứng
-            val nx = dz; val nz = -dx
-            // dựng đứng: cao ~3,3 m, mảnh hơn, nhấc khỏi mặt đường 0,3 m, trong suốt viền sáng
-            val t2 = th * (1f - 0.55f * up); val l2 = len * (1f - 0.3f * up)
-            us[1] = l2; us[3] = -0.3f + t2; us[4] = l2 - t2; us[5] = -0.3f + t2
-            chev.reset()
-            var ok = true
-            for (j in 0 until 6) {
-                val u = us[j]; val v = vs[j]
-                val q = proj(cam, z + dz * u + nz * v * (1f - up), x + dx * u + nx * v * (1f - up), camH - up * ((v + wd) * 1.25f + 0.3f))
-                if (q == null) { ok = false; break }
-                if (j == 0) chev.moveTo(q.x, q.y) else chev.lineTo(q.x, q.y)
-            }
-            if (!ok) continue
-            chev.close()
-            val wave = max(0f, cos(idx * 0.75f - animSec * 6f))
-            val far = ((tot - cur) / 10f).coerceIn(0f, 1f)
-            val glass = up > 0.5f
-            arrFill.color = if (wave > 0.6f) 0xFFC4FFD6.toInt() else if (glass) 0xFF78F0A0.toInt() else 0xFF3EE07A.toInt()
-            arrFill.alpha = (255 * far * (0.55f + 0.45f * wave) * (if (glass) 0.5f else 1f)).toInt()
-            arrRim.color = if (glass) 0xFFD7FFE4.toInt() else 0xFFC4FFD6.toInt()
-            arrRim.strokeWidth = (if (glass) 2.5f else 1.5f) * k
-            arrRim.alpha = ((if (glass) 242f else 200f) * far).toInt()
-            canvas.drawPath(chev, arrFill)
-            canvas.drawPath(chev, arrRim)
-        }
-    }
-
-    // Mũi tên trắng chạy dọc dải comma.ai (như làn AR): cách nhau 6 m, trôi tới 9 m/s, mờ dần về xa
+    // Mũi tên trắng chạy dọc dải comma.ai : cách nhau 6 m, trôi tới 9 m/s, mờ dần về xa
     private val planChev = fillP(0xD0FFFFFF)
     private fun drawPlanChevrons(canvas: Canvas, cam: Cam, o: FloatArray, animSec: Float) {
         val n = 33
@@ -738,89 +518,6 @@ object HudRenderer {
         tSmall.letterSpacing = 0f
     }
 
-    // ---- Đồng hồ tốc độ (góc trên phải), kiểu vòng tròn tối ----
-    // Đĩa tối, rãnh tròn xám đậm có vạch chia nhỏ; cung giá trị bắt đầu ở đáy (6 giờ) chạy theo chiều kim đồng hồ
-    // qua trái lên đỉnh, đầu cung hồng đỏ chuyển nhanh sang xanh ngọc rồi xanh lá neon; số tốc độ chữ mảnh, "km/h" bên dưới.
-    // Vượt giới hạn > 3 km/h: cả cung và số chuyển đỏ, cung chớp.
-    private const val NEON = 0xFF39FF6A.toInt()
-    private const val G_SWEEP = 340f        // cung đầy = 340°, chừa khe nhỏ ở đáy
-    private val gArc = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    private val gLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    private val gBg = fillP(0xE60F131A)
-    private val gArcRect = RectF()
-    private var gKey = ""
-    private var gGrad: Shader? = null
-
-    private fun gaugeShader(cx: Float, cy: Float, over: Boolean) {
-        val key = "$cx|$cy|$over"
-        if (key == gKey) return
-        gKey = key
-        val c = if (over) intArrayOf(0xFFB0002A.toInt(), 0xFFFF1744.toInt(), 0xFFFF5252.toInt(), 0xFFFF5252.toInt())
-                else intArrayOf(0xFFFF2E63.toInt(), 0xFF2EE6A6.toInt(), NEON, NEON)
-        // SweepGradient bắt đầu ở 0° (3 giờ); xoay 90° để màu đầu nằm ở đáy (điểm bắt đầu cung)
-        val sg = SweepGradient(cx, cy, c, floatArrayOf(0f, 0.22f, 0.6f, 1f))
-        sg.setLocalMatrix(android.graphics.Matrix().apply { setRotate(90f, cx, cy) })
-        gGrad = sg
-    }
-
-    private fun drawSpeedBadge(canvas: Canvas, cx: Float, cy: Float, r: Float, speedKmh: Float, limitKmh: Int, k: Float, animSec: Float) {
-        val over = limitKmh > 0 && speedKmh > limitKmh + 3f
-        val flashOff = over && ((animSec * 4f).toInt() % 2 == 1)
-        canvas.drawCircle(cx, cy, r, gBg)
-
-        // rãnh tròn
-        val wA = 12f * k
-        val rA = r - 18f * k
-        gArcRect.set(cx - rA, cy - rA, cx + rA, cy + rA)
-        gArc.shader = null
-        gArc.strokeWidth = wA
-        gArc.color = 0xFF262C36.toInt()
-        canvas.drawCircle(cx, cy, rA, gArc)
-        // vạch chia nhỏ trên rãnh (mỗi 30°)
-        gLine.color = 0x55FFFFFF
-        gLine.strokeWidth = 2f * k
-        for (i in 0 until 12) {
-            val a = Math.toRadians(i * 30.0)
-            val c = cos(a).toFloat(); val s = sin(a).toFloat()
-            canvas.drawLine(cx + (rA - 3f * k) * c, cy + (rA - 3f * k) * s, cx + (rA + 3f * k) * c, cy + (rA + 3f * k) * s, gLine)
-        }
-
-        val scale = max(120f, limitKmh + 20f)
-        val frac = (speedKmh / scale).coerceIn(0f, 1f)
-        if (frac > 0.005f) {
-            gaugeShader(cx, cy, over)
-            gArc.shader = gGrad
-            // quầng sáng mờ phía dưới
-            gArc.alpha = if (flashOff) 20 else 55
-            gArc.strokeWidth = wA * 2.4f
-            canvas.drawArc(gArcRect, 90f, G_SWEEP * frac, false, gArc)
-            gArc.alpha = if (flashOff) 70 else 255
-            gArc.strokeWidth = wA
-            canvas.drawArc(gArcRect, 90f, G_SWEEP * frac, false, gArc)
-            gArc.shader = null
-            gArc.alpha = 255
-        }
-        // vạch giới hạn tốc độ
-        if (limitKmh > 0) {
-            val a = Math.toRadians(90.0 + G_SWEEP * (limitKmh / scale).coerceIn(0f, 1f))
-            gLine.color = 0xEEFFFFFF.toInt()
-            gLine.strokeWidth = 3f * k
-            canvas.drawLine(cx + (rA - wA) * cos(a).toFloat(), cy + (rA - wA) * sin(a).toFloat(),
-                cx + (rA + wA) * cos(a).toFloat(), cy + (rA + wA) * sin(a).toFloat(), gLine)
-        }
-
-        // số tốc độ
-        val txt = if (speedKmh > 1f) speedKmh.roundToInt().toString() else "--"
-        tBig.typeface = thin
-        tBig.textAlign = Paint.Align.CENTER
-        tBig.color = if (over) 0xFFFF5252.toInt() else 0xFFFFFFFF.toInt()
-        tBig.textSize = (if (txt.length >= 3) 76f else 90f) * k
-        canvas.drawText(txt, cx, cy + 22f * k, tBig)
-        tSmall.typeface = medium; tSmall.letterSpacing = 0f; tSmall.textAlign = Paint.Align.CENTER
-        tSmall.textSize = 22f * k; tSmall.color = 0xFFFFFFFF.toInt()
-        canvas.drawText("km/h", cx, cy + 62f * k, tSmall)
-    }
-
     // Viền cảnh báo mảnh bao cả khung hình, từ mép trên xuống tới vạch capo (không tính capo)
     private val alertLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }
     private val alertFill = fillP(0x14FF1744)
@@ -840,22 +537,22 @@ object HudRenderer {
         canvas.drawRoundRect(r, 16f * k, 16f * k, alertLine)
     }
 
-    // Khoảng cách tối thiểu theo chế độ: Cao tốc theo luật (+30% nếu thời tiết báo mưa), Mưa luôn +30%, Trong phố không có
-    private fun modeGap(mode: Int, kmh: Float, wet: Boolean): Float = when (mode) {
-        MODE_HIGHWAY -> highwayGap(kmh, wet)
+    // Khoảng cách tối thiểu theo chế độ: Cao tốc theo luật, Mưa luôn +30%, Trong phố không có
+    private fun modeGap(mode: Int, kmh: Float): Float = when (mode) {
+        MODE_HIGHWAY -> highwayGap(kmh, false)
         MODE_RAIN -> highwayGap(kmh, true)
         else -> 0f
     }
 
     // Nhãn chế độ kiểu "LANE ASSIST": hai vạch làn đứt khúc chụm lên trên + chữ in hoa giãn
     private val modeIcon = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    // Biển giới hạn tốc độ kiểu P.127: nền trắng, viền đỏ, số đen; vượt giới hạn thì viền chớp
+    // Biển giới hạn tốc độ kiểu P.127: nền trắng, viền đỏ, số đen
     private val signWhite = fillP(0xFFFFFFFF)
-    private fun drawLimitSign(canvas: Canvas, cx: Float, cy: Float, r: Float, limit: Int, over: Boolean, k: Float, animSec: Float) {
+    private fun drawLimitSign(canvas: Canvas, cx: Float, cy: Float, r: Float, limit: Int) {
         canvas.drawCircle(cx, cy, r, signWhite)
         badgeRing.color = 0xFFE53935.toInt()
         badgeRing.strokeWidth = r * 0.2f
-        if (!over || (animSec / 0.4f).toInt() % 2 == 0) canvas.drawCircle(cx, cy, r - r * 0.1f, badgeRing)
+        canvas.drawCircle(cx, cy, r - r * 0.1f, badgeRing)
         val txt = limit.toString()
         limitText.typeface = bold
         limitText.textSize = if (txt.length >= 3) r * 0.72f else r * 0.95f
@@ -953,40 +650,21 @@ object HudRenderer {
         label(canvas, text, x, y + 38f * k, 13f * k, mc, Paint.Align.CENTER, medium)
     }
 
-    // Tốc độ: số lớn chữ đậm vừa canh giữa tại cx, "km/h" bên phải cùng chân chữ (giống "m" của khoảng cách).
-    // Vượt giới hạn > 3 km/h: số đỏ nhấp nháy
-    private fun drawSpeedText(canvas: Canvas, cx: Float, baseline: Float, speedKmh: Float, limitKmh: Int, k: Float, animSec: Float) {
-        val over = limitKmh > 0 && speedKmh > limitKmh + 3f
-        val off = over && ((animSec * 4f).toInt() % 2 == 1)
-        val txt = if (speedKmh > 1f) speedKmh.roundToInt().toString() else "--"
-        tBig.typeface = medium
-        tBig.textAlign = Paint.Align.CENTER
-        tBig.textSize = 136f * k
-        tBig.color = if (over) (if (off) 0x59FF5252 else 0xFFFF5252.toInt()) else 0xFFFFFFFF.toInt()
-        canvas.drawText(txt, cx, baseline, tBig)
-        val nw = tBig.measureText(txt)
-        label(canvas, "km/h", cx + nw / 2f + 10f * k, baseline, 38f * k, 0xFFE0E6EA.toInt(), Paint.Align.LEFT, medium)
-    }
-
     // Trả về mức cảnh báo: 0 = bình thường, 1 = chú ý (viền vàng, không tiếng), 2 = nguy hiểm (tiếng tít + viền đỏ)
-    // ptsUs: thời điểm khung video (µs). limitKmh: giới hạn tốc độ từ bản đồ/Waze (0 = không có dữ liệu).
-    // jamAhead: Waze báo kẹt xe phía trước -> khi đang bò chậm thì nới để bớt báo nhầm.
+    // ptsUs: thời điểm khung video (µs). signLimit: biển tốc độ camera vừa đọc được (0 = không có).
     fun draw(
-        canvas: Canvas, o: FloatArray, cam: Cam, w: Int, speedKmh: Float, dets: List<Detection>,
-        ptsUs: Long, limitKmh: Int = 0, jamAhead: Boolean = false,
-        clockText: String = "", streetText: String = "", weatherText: String = "",
-        turn: TurnInfo? = null, animSec: Float = 0f,
-        warnSpeedKmh: Float = speedKmh,  // tốc độ dùng cho cảnh báo va chạm (khác tốc độ hiển thị)
+        canvas: Canvas, o: FloatArray, cam: Cam, w: Int, dets: List<Detection>, ptsUs: Long,
+        signLimit: Int = 0, animSec: Float = 0f,
+        warnSpeedKmh: Float = 0f,        // tốc độ xe mình, chỉ để tính cảnh báo va chạm, không hiện lên màn hình
         srcH: Int = 0,                   // chiều cao ảnh nguồn (pixel gốc)
         hoodFrac: Float = 0f,            // tỉ lệ đáy khung bị capo che (0 = không che): bỏ qua cho hộp, cảnh báo và lớp vẽ đường
         roadMode: Int = MODE_CITY,       // chế độ đường: Trong phố / Cao tốc / Mưa (xem MODE_*)
-        wet: Boolean = false,            // thời tiết báo mưa / sương mù: chế độ Cao tốc tăng khoảng cách tối thiểu
         alertFrame: Int = 0,             // viền cảnh báo đang bật (do luồng gọi giữ nhịp): 0 = không, 1 = vàng, 2 = đỏ chớp
-        nav: HereNav? = null,            // chỉ đường HERE: ô bản đồ bên trái
         gpsState: Int = 0,               // icon GPS: 0 tốt, 1 yếu, 2 mất
         camState: Int = 0,               // icon CAMERA: 0 tốt, 1 chậm, 2 mất kết quả nhận diện
-        perfText: String = "",           // góc trái dưới, trên vạch capo: nhiệt CPU, pin, nhịp NPU / YOLO
-        perfHot: Boolean = false         // CPU >= 70°C: dòng trên chuyển đỏ
+        perfText: String = "",           // góc trái dưới, trên vạch capo: nhiệt CPU, pin, nhịp comma / YOLOX
+        perfHot: Boolean = false,        // CPU >= 70°C: dòng trên chuyển đỏ
+        labels: Boolean = true           // false: chỉ vẽ mặt đường, phần chữ vẽ riêng bằng drawLabels / drawMark
     ): Int {
         if (o.size < 2054) return 0
         val k = w / 1280f
@@ -998,18 +676,8 @@ object HudRenderer {
         val show = !reflect
         if (reflect) canvas.drawColor(0xFF000000.toInt())
 
-        // Android Auto (cột ADAS): ghi riêng lớp cảnh (đường đi, làn AR, hộp YOLO) thành Picture để xe vẽ lên ảnh camera,
-        // không kèm chữ / biển / thời tiết. Không bật thì vẽ thẳng như cũ.
-        val scenePic = if (wantScene) Picture() else null
-        val sc = scenePic?.beginRecording(w, max(1, (imgH * cam.scale).roundToInt())) ?: canvas
-        // Vùng capo: tô tối + vạch mảnh để biết phần nào đang bị bỏ qua; lớp vẽ đường chỉ vẽ phía trên vạch này
-        if (show && hoodFrac > 0f) {
-            sc.drawRect(0f, hoodYd, w.toFloat(), imgH * cam.scale, hoodFill)
-            hoodLine.strokeWidth = 2f * k
-            sc.drawLine(0f, hoodYd, w.toFloat(), hoodYd, hoodLine)
-        }
-        sc.save()
-        sc.clipRect(0f, 0f, w.toFloat(), hoodYd)
+        canvas.save()
+        canvas.clipRect(0f, 0f, w.toFloat(), hoodYd)
 
         // Vùng giữa hai vạch gần
         val lane = Array(4) { l ->
@@ -1020,7 +688,7 @@ object HudRenderer {
             val a = lane[1][i]; val b = lane[2][i]
             if (a != null && b != null) { left.add(a); right.add(b) }
         }
-        if (show) polygon(sc, left, right, zoneFill)
+        if (show) polygon(canvas, left, right, zoneFill)
 
         // Dải quỹ đạo dự kiến (rộng ~1,8 m); z của quỹ đạo là tương đối nên cộng camH
         val pl = ArrayList<PointF>(); val pr = ArrayList<PointF>(); val pc = ArrayList<Float>()
@@ -1045,13 +713,7 @@ object HudRenderer {
                 pc.add(cr)
             }
         }
-        // Sắp rẽ (≤150 m): làn vàng AR + mũi tên chạy theo hướng rẽ thay cho dải xanh; đi thẳng giữ dải xanh
-        val arPath = if (show && turn != null && turn.distanceM in 0..AR_RANGE_M) arLanePath(turn.turn, turn.distanceM.toFloat()) else null
-        if (arPath != null) {
-            if (arArrows) drawArArrows(sc, cam, arPath, turn!!.distanceM.toFloat(), animSec, k)
-            else drawArLane(sc, cam, arPath, turn!!.distanceM.toFloat(), animSec, k)
-        }
-        else if (show) { drawBand(sc, pl, pr, pc); drawPlanChevrons(sc, cam, o, animSec) }
+        if (show) { drawBand(canvas, pl, pr, pc); drawPlanChevrons(canvas, cam, o, animSec) }
 
         // Mép đường (trắng)
         edgeLine.strokeWidth = 3f * k
@@ -1060,7 +722,7 @@ object HudRenderer {
             val pts = List(33) { i ->
                 proj(cam, X_IDXS[i], o[EDGES + e * 66 + i * 2], o[EDGES + e * 66 + i * 2 + 1])
             }
-            sc.drawPath(pathOf(pts), edgeLine)
+            canvas.drawPath(pathOf(pts), edgeLine)
         }
 
         // Vạch làn
@@ -1070,12 +732,12 @@ object HudRenderer {
             if (prob < 0.3f) continue
             val near = l == 1 || l == 2
             val lp = pathOf(lane[l])
-            if (near) { laneGlow.strokeWidth = 16f * k; sc.drawPath(lp, laneGlow) }
+            if (near) { laneGlow.strokeWidth = 16f * k; canvas.drawPath(lp, laneGlow) }
             val paint = if (near) greenLine else farLine
             paint.strokeWidth = (if (near) 5f else 3f) * k
-            sc.drawPath(lp, paint)
+            canvas.drawPath(lp, paint)
         }
-        sc.restore()
+        canvas.restore()
 
         // Xe phía trước (supercombo)
         val leadProb = sigmoid(o[LEAD_PROB])
@@ -1109,7 +771,7 @@ object HudRenderer {
                 // Biển giới hạn tốc độ (model riêng): phía trên đường chân trời, đủ lớn -> ghi nhận làm giới hạn hiện tại
                 val bh = d.y2 - d.y1
                 if (bh >= SIGN_MIN_H * imgH * 0.8f && d.y2 <= cam.cy + 0.05f * imgH) {
-                    signLimit = d.cls - SIGN_BASE
+                    this.signLimit = d.cls - SIGN_BASE
                     signAtMs = SystemClock.elapsedRealtime()
                 }
                 continue
@@ -1173,14 +835,12 @@ object HudRenderer {
             val crawl = vEgo < CRAWL_SPEED
             val rain = roadMode == MODE_RAIN
             val limit = max(WARN_MIN_DIST, vEgo * (if (rain) HEADWAY_RAIN_S else WARN_HEADWAY_S))
-            val gap = modeGap(roadMode, warnSpeedKmh, wet)
-            val jam = jamAhead && crawl
-            val ttcDanger = if (jam) TTC_DANGER_JAM else if (rain) TTC_DANGER_RAIN else TTC_DANGER
-            val ttcCaution = if (jam) TTC_CAUTION_JAM else if (rain) TTC_CAUTION_RAIN else TTC_CAUTION
-            val nearDist = if (jam) NEAR_DIST_JAM else NEAR_DIST
+            val gap = modeGap(roadMode, warnSpeedKmh)
+            val ttcDanger = if (rain) TTC_DANGER_RAIN else TTC_DANGER
+            val ttcCaution = if (rain) TTC_CAUTION_RAIN else TTC_CAUTION
             level = when {
                 ttc < ttcDanger -> 2
-                dNear < nearDist && closing > MIN_CLOSING -> 2
+                dNear < NEAR_DIST && closing > MIN_CLOSING -> 2
                 !crawl && dNear < limit * 0.6f && closing > -0.5f -> 2   // bám đuôi rất sát khi chạy nhanh
                 ttc < ttcCaution -> 1
                 !crawl && dNear < limit && closing > -0.5f -> 1          // bám đuôi khi chạy nhanh
@@ -1194,14 +854,14 @@ object HudRenderer {
             riskReason = when {
                 level == 0 -> ""
                 ttc < ttcCaution -> "TTC"
-                dNear < nearDist && closing > MIN_CLOSING -> "quá gần"
+                dNear < NEAR_DIST && closing > MIN_CLOSING -> "quá gần"
                 gap > 0f && dNear < gap -> "dưới khoảng cách tối thiểu ${gap.roundToInt()} m"
                 else -> "bám đuôi"
             }
             riskKind = when {
                 level == 0 -> ""
                 ttc < ttcCaution -> "ttc"
-                dNear < nearDist && closing > MIN_CLOSING -> "near"
+                dNear < NEAR_DIST && closing > MIN_CLOSING -> "near"
                 gap > 0f && dNear < gap -> "gap"
                 else -> "tail"
             }
@@ -1267,106 +927,116 @@ object HudRenderer {
 
         // Hộp YOLO: chỉ đối tượng trong dải đường phía trước được tô màu trạng thái; xung quanh viền xanh dương mờ.
         // Vật cản gần nhất theo mức cảnh báo; các vật khác trong dải vàng nếu gần hơn khoảng cách an toàn, còn lại xanh lá.
-        val safeGap = modeGap(roadMode, warnSpeedKmh, wet).takeIf { it > 0f }
+        val safeGap = modeGap(roadMode, warnSpeedKmh).takeIf { it > 0f }
             ?: max(WARN_MIN_DIST, vEgo * (if (roadMode == MODE_RAIN) HEADWAY_RAIN_S else WARN_HEADWAY_S))
         fun stateColor(d: Detection): Int {
             if (d === nearDet) return when (level) { 2 -> DANGER_C; 1 -> CAUTION_C; else -> SAFE_C }
             val gd = if (d === leadDet) lx else objDist(cam, d)
             return if (vEgo >= WARN_MIN_SPEED && gd < safeGap) CAUTION_C else SAFE_C
         }
-        // Chỉ vẽ MỘT hộp: vật gần nhất trên đường đi phía trước (hoặc xe dẫn đầu). Cảnh báo vẫn tính mọi vật,
-        // chỉ bớt hộp cho đỡ rối mắt (nhiệt không đổi: YOLO vẫn quét cả khung như cũ)
-        if (show) {
-            val one = nearDet ?: leadDet
-            if (one != null) drawFocus(sc, one, cam.scale, k, true, stateColor(one))
+        // Số hiện ra là vật gần nhất trên đường đi, đúng vật mà cảnh báo đang xét. Trước đây chỉ lấy xe dẫn đầu của comma.ai,
+        // nên tắt comma.ai là số luôn "--" dù YOLOX vẫn thấy xe phía trước.
+        val shown = riskDist.takeIf { !it.isNaN() && it < 200f } ?: Float.NaN
+        val seen = nearDet
+        val what = when {
+            shown.isNaN() -> "KHOẢNG CÁCH"
+            seen != null -> if (seen.cls == 0) "NGƯỜI / XE MÁY" else clsName(seen.cls).uppercase()
+            else -> "XE PHÍA TRƯỚC"
         }
+        leadM = shown; leadWhat = what; leadLevel = level
+        if (sign != null) { seenCls = sign.cls; seenAt = SystemClock.elapsedRealtime() }
 
-        if (scenePic != null) { scenePic.endRecording(); canvas.drawPicture(scenePic); lastScene = scenePic }
+        // Chỉ khoanh MỘT vật: gần nhất trên đường đi phía trước (hoặc xe dẫn đầu). Cảnh báo vẫn tính mọi vật,
+        // chỉ bớt hộp cho đỡ rối mắt (nhiệt không đổi: YOLO vẫn quét cả khung như cũ)
+        val one = nearDet ?: leadDet
+        last = Labels(w, k, cam.scale, hoodFrac, hoodYd, imgH * cam.scale, alertFrame, animSec, roadMode, gpsState, camState, level, shown, what,
+            modeGap(roadMode, warnSpeedKmh), signLimit, perfText, perfHot, one, if (one != null) stateColor(one) else 0)
+        if (labels) drawLabels(canvas)
+        return level
+    }
+
+    // Kết quả khung vừa tính, để vẽ chữ sau hoặc vẽ hai kiểu: màn điện thoại (chữ do Drive.kt lo) và ảnh gửi sang box / ảnh cảnh báo
+    private class Labels(val w: Int, val k: Float, val scale: Float, val hoodFrac: Float, val hoodYd: Float, val frameBot: Float, val alertFrame: Int, val animSec: Float,
+                         val roadMode: Int, val gpsState: Int, val camState: Int, val level: Int, val shown: Float, val what: String,
+                         val gap: Float, val signLimit: Int, val perfText: String, val perfHot: Boolean, val one: Detection?, val oneColor: Int)
+    private var last: Labels? = null
+
+    // Biển STOP (11) hoặc đèn giao thông (9) vừa thấy trong vài giây qua, -1 nếu không có
+    fun seenSign(): Int = if (seenCls >= 0 && SystemClock.elapsedRealtime() - seenAt < SEEN_MS) seenCls else -1
+
+    // Màn điện thoại: khung khoanh vật nguy hiểm, chỉ hiện khi đang cảnh báo, thu từ ngoài vào có nhún
+    private var markSince = 0L
+    private var markHeld: Detection? = null
+    private val markLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    fun drawMark(canvas: Canvas) {
+        val v = last ?: return
+        if (v.alertFrame <= 0) { markSince = 0L; markHeld = null; return }
+        val now = SystemClock.elapsedRealtime()
+        if (markSince == 0L) markSince = now
+        v.one?.let { markHeld = it }
+        val d = markHeld ?: return
+        if (reflect) return
+        val t = (now - markSince) / 1000f
+        val x = (t / 0.38f).coerceIn(0f, 1f) - 1f
+        val back = 1f + 2.9f * x * x * x + 1.9f * x * x          // nảy quá một chút rồi về chỗ
+        val g = (10f + (1f - back) * 66f) * v.k
+        markLine.color = if (v.alertFrame >= 2) 0xFFD3112B.toInt() else 0xFFFFC400.toInt()
+        markLine.alpha = (255 * (t / 0.15f).coerceIn(0f, 1f)).toInt()
+        markLine.strokeWidth = 7f * v.k
+        val rad = 14f * v.k + g / 3f
+        canvas.drawRoundRect(RectF(d.x1 * v.scale - g, d.y1 * v.scale - g, d.x2 * v.scale + g, d.y2 * v.scale + g), rad, rad, markLine)
+    }
+
+    // Lớp chữ đầy đủ cho nơi chỉ nhận ảnh: ô LANE trên box và ảnh xem lại cảnh báo
+    fun drawLabels(canvas: Canvas) {
+        val v = last ?: return
+        val w = v.w; val k = v.k; val hoodYd = v.hoodYd; val level = v.level; val shown = v.shown; val what = v.what; val signLimit = v.signLimit
+        val hasNear = !shown.isNaN()
+        // Vùng capo: tô tối + vạch mảnh để biết phần nào đang bị bỏ qua
+        if (!reflect && v.hoodFrac > 0f) {
+            canvas.drawRect(0f, hoodYd, w.toFloat(), v.frameBot, hoodFill)
+            hoodLine.strokeWidth = 2f * k
+            canvas.drawLine(0f, hoodYd, w.toFloat(), hoodYd, hoodLine)
+        }
+        if (!reflect && v.one != null) drawFocus(canvas, v.one, v.scale, k, true, v.oneColor)
 
         // Viền cảnh báo: mảnh, bao cả khung hình từ mép trên xuống vạch capo (vùng capo là vùng chết, không tính)
-        drawAlertFrame(canvas, w, 0f, hoodYd, k, alertFrame, animSec)
+        drawAlertFrame(canvas, w, 0f, hoodYd, k, v.alertFrame, v.animSec)
 
-        // ---- Dải trên cùng: trái = giờ + thời tiết + tên đường, giữa = khoảng cách xe phía trước, phải = tốc độ ----
+        // ---- Dải trên cùng: trái = chế độ đường + GPS + CAMERA, giữa = khoảng cách vật phía trước ----
         drawTopShade(canvas, w, k)
-
-        // Trái
-        tBig.typeface = thin
-        tBig.textAlign = Paint.Align.LEFT
-        tBig.color = 0xFFFFFFFF.toInt()
-        tBig.textSize = 76f * k
-        if (clockText.isNotEmpty()) canvas.drawText(clockText, 48f * k, 96f * k, tBig)
-        if (weatherText.isNotEmpty()) {
-            tSmall.typeface = light; tSmall.letterSpacing = 0f; tSmall.textAlign = Paint.Align.LEFT
-            tSmall.textSize = 32f * k; tSmall.color = 0xFFE0E6EA.toInt()
-            canvas.drawText(weatherText, 52f * k, 144f * k, tSmall)
-        }
-        // Cạnh đồng hồ, cùng hàng: chế độ đường + GPS + CAMERA. Góc phải dưới nút Cài đặt để dành cho icon cảnh báo trên đường.
-        drawStatusBar(canvas, 500f * k, 66f * k, k, roadMode, gpsState, camState)
+        drawStatusBar(canvas, 236f * k, 50f * k, k, v.roadMode, v.gpsState, v.camState)
 
         // Giữa: khoảng cách số to; màu theo mức cảnh báo
         val midX = w / 2f
         val distColor = when (level) { 2 -> 0xFFFF5252.toInt(); 1 -> 0xFFFFC107.toInt(); else -> 0xFFFFFFFF.toInt() }
-        val what = when {
-            leadDet != null -> if (leadDet.cls == 0) "NGƯỜI / XE MÁY" else clsName(leadDet.cls).uppercase()
-            hasLead -> "XE PHÍA TRƯỚC"
-            else -> "KHOẢNG CÁCH"
-        }
         label(canvas, what, midX, 74f * k, 26f * k, 0xFFF2F6F8.toInt(), Paint.Align.CENTER, medium)
         tBig.typeface = bold
         tBig.textAlign = Paint.Align.CENTER
         tBig.color = distColor
         tBig.textSize = 150f * k
-        val num = if (hasLead) lx.roundToInt().toString() else "--"
+        val num = if (hasNear) shown.roundToInt().toString() else "--"
         canvas.drawText(num, midX, 220f * k, tBig)
         val numW = tBig.measureText(num)
-        if (hasLead) label(canvas, "m", midX + numW / 2f + 10f * k, 220f * k, 40f * k, 0xFFDDE4E8.toInt(), Paint.Align.LEFT, medium)
+        if (hasNear) label(canvas, "m", midX + numW / 2f + 10f * k, 220f * k, 40f * k, 0xFFDDE4E8.toInt(), Paint.Align.LEFT, medium)
         // Cao tốc: nhắc khoảng cách tối thiểu đang áp dụng
-        val g = modeGap(roadMode, warnSpeedKmh, wet)
-        leadM = if (hasLead) lx else Float.NaN; leadWhat = what; leadGap = g; leadLevel = level
+        val g = v.gap
         if (g > 0f) label(canvas, "TỐI THIỂU ${g.roundToInt()} m", midX, 262f * k, 20f * k, 0xFFB8C4CC.toInt(), Paint.Align.CENTER, medium)
 
         // Biển giới hạn: chỗ cố định bên phải số khoảng cách (số đổi 1 -> 3 chữ số biển không nhảy).
         // Biển STOP / đèn camera vừa thấy: ngay dưới (vài giây)
         val limR = 72f * k
         val signX = midX + 250f * k
-        if (limitKmh > 0) drawLimitSign(canvas, signX, 160f * k, limR, limitKmh, speedKmh > limitKmh + 3f, k, animSec)
-        if (sign != null) { seenCls = sign.cls; seenAt = SystemClock.elapsedRealtime() }
-        if (seenCls >= 0 && SystemClock.elapsedRealtime() - seenAt < SEEN_MS) {
-            drawSeenSign(canvas, signX, if (limitKmh > 0) 160f * k + limR + 52f * k else 160f * k, 44f * k, seenCls, k)
+        if (signLimit > 0) drawLimitSign(canvas, signX, 160f * k, limR, signLimit)
+        if (seenSign() >= 0) {
+            drawSeenSign(canvas, signX, if (signLimit > 0) 160f * k + limR + 52f * k else 160f * k, 44f * k, seenCls, k)
         }
-        // Dưới, giữa: tốc độ thẳng cột với số khoảng cách, chân chữ bám vạch capo (hạ vạch thì số xuống theo)
-        val frameBot = imgH * cam.scale
-        drawSpeedText(canvas, midX, min(hoodYd - 20f * k, frameBot - 14f * k), speedKmh, limitKmh, k, animSec)
         // Hiệu năng máy: chữ trắng nhỏ có bóng, góc trái ngay trên vạch capo
-        if (perfText.isNotEmpty()) {
+        if (v.perfText.isNotEmpty()) {
             tSmall.setShadowLayer(4f * k, 0f, 0f, 0xCC000000.toInt())
-            label(canvas, perfText, 24f * k, min(hoodYd, frameBot) - 12f * k, 24f * k,
-                if (perfHot) 0xFFFF5252.toInt() else 0xFFFFFFFF.toInt(), Paint.Align.LEFT, medium)
+            label(canvas, v.perfText, 24f * k, min(hoodYd, v.frameBot) - 12f * k, 24f * k,
+                if (v.perfHot) 0xFFFF5252.toInt() else 0xFFFFFFFF.toInt(), Paint.Align.LEFT, medium)
             tSmall.clearShadowLayer()
         }
-        // Chỉ đường: hướng rẽ ở góc phải trên (không khung), ô bản đồ to bên trái
-        canvas.save()
-        canvas.translate(w - 40f * k - 250f * k, 0f)
-        TurnGuide.draw(canvas, k, turn, animSec)
-        canvas.restore()
-        // Dòng báo dưới ô hướng rẽ: sự cố (cam), trạm thu phí (vàng), lối ra (xanh)
-        val bt = nav?.takeIf { it.active }?.bannerText.orEmpty()
-        if (bt.isNotEmpty()) {
-            bannerP.textSize = 24f * k
-            bannerP.color = when (nav?.bannerKind) {
-                HereNav.NOTE_INCIDENT -> 0xFFFF7043.toInt(); HereNav.NOTE_TOLL -> 0xFFFFC107.toInt(); else -> 0xFF90CAF9.toInt()
-            }
-            bannerP.setShadowLayer(5f * k, 0f, 0f, 0xCC000000.toInt())
-            var txt = bt
-            val maxW = 270f * k
-            // Dài quá thì thu nhỏ chữ (tối thiểu 18), vẫn dài mới cắt bớt
-            val w0 = bannerP.measureText(txt)
-            if (w0 > maxW) bannerP.textSize = max(18f * k, bannerP.textSize * maxW / w0)
-            while (txt.length > 4 && bannerP.measureText(txt) > maxW) txt = txt.dropLast(2)
-            if (txt != bt) txt = txt.trimEnd() + "…"
-            canvas.drawText(txt, w - 40f * k - 105f * k, 324f * k, bannerP)
-        }
-        nav?.drawPanel(canvas, k, 40f * k, 176f * k, 340f * k, 384f * k, speedKmh)
-        return level
     }
 }

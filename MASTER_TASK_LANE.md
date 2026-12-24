@@ -1,3 +1,19 @@
+# LANE CHỈ CÒN ADAS (chủ repo chọn ngày 2026-12-24)
+
+Nhánh lane/adas-only. Phần này thắng khi khác với lộ trình cũ bên dưới.
+- Điện thoại chạy LANE: camera, comma.ai, YOLOX, đo khoảng cách, cảnh báo.
+- Box chạy EVLauncher, chỉ hiện kết quả trong ô LANE hoặc bong bóng. Không cài LANE lên box.
+- Tốc độ, bản đồ, biển báo từ Waze, thời tiết là việc của EVLauncher.
+- Bỏ R5.0 và R6.0, cùng yêu cầu giữ Android Auto và chỉ đường ở các mục khác.
+
+Việc tiếp theo:
+1. Đo trên điện thoại thật: từng model chạy trên NPU hay CPU, bao nhiêu ms, nóng bao nhiêu (R1.0).
+2. Đã viết BoxLink.kt gửi kết quả và hình sang EVLauncher 0.5.0 qua Wi-Fi. Còn phải thử trên xe, cùng lúc với Wi-Fi camera hành trình.
+3. Báo lệch làn từ vạch làn của comma.ai.
+4. Model riêng cho màu đèn và biển báo Việt Nam (R4.0).
+
+---
+
 # MASTER TASK - LANE 2.0 REALTIME ENGINE
 
 BASELINE: 04e1a2d
