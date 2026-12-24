@@ -8,7 +8,7 @@ Nhánh lane/adas-only. Phần này thắng khi khác với lộ trình cũ bên 
 
 Việc tiếp theo:
 1. Đo trên điện thoại thật: từng model chạy trên NPU hay CPU, bao nhiêu ms, nóng bao nhiêu (R1.0).
-2. Gửi kết quả và hình đã vẽ sang EVLauncher qua Wi-Fi, thử cùng lúc với Wi-Fi camera hành trình.
+2. Đã viết BoxLink.kt gửi kết quả và hình sang EVLauncher 0.5.0 qua Wi-Fi. Còn phải thử trên xe, cùng lúc với Wi-Fi camera hành trình.
 3. Báo lệch làn từ vạch làn của comma.ai.
 4. Model riêng cho màu đèn và biển báo Việt Nam (R4.0).
 

@@ -31,6 +31,7 @@ import kotlin.math.tan
 private const val TAG = "ModelInfo"
 internal const val DW = 1024             // độ rộng ảnh hiển thị (≈ độ rộng thật trên màn hình điện thoại)
 private const val REFLECT_CONV_MS = 250L  // chế độ phản chiếu: đổi ảnh camera sang RGB 4 lần/giây
+private const val BOX_CONV_MS = 90L       // ô LANE trên box đang xem: ~10 lần/giây
 private const val RING = 6              // bitmap xoay vòng: 2 (hàng đợi) + 1 (đang vẽ) + 1 (đang hiện) + 1 (đang dựng) + dư 1
 private const val CAL_WIN_MS = 15_000L  // tự hiệu chỉnh: gom hướng chuyển động 15 giây rồi chỉnh một lần
 private const val CAL_MIN_N = 30        // tối thiểu số mẫu hợp lệ trong một lượt
@@ -237,10 +238,13 @@ class Runner(private val ctx: Context) {
     }
     fun logInfo(): String = "Nhật ký: ${alertLog.count} lần trong phiên này, lưu ở ${alertLog.dir.absolutePath}"
 
+    val box = BoxLink(prefs)                  // gửi hình và cảnh báo sang ô LANE trên EVLauncher
     val gps = LocationFallback(ctx)           // tốc độ GPS: chỉ dùng để tính cảnh báo, không hiện lên màn hình
 
     init {
         HudRenderer.camH = camH
+        box.idleNote = { if (coolPause) "Điện thoại quá nóng, LANE tạm dừng" else if (running) status else "Camera trên LANE đang tắt" }
+        box.start()
         HudRenderer.reflect = reflect
         // Kiểu chữ HUD tuỳ chọn: đặt file assets/fonts/hud.ttf (ví dụ Exo 2 ExtraLight) để thay Roboto Thin
         try { HudRenderer.setFont(android.graphics.Typeface.createFromAsset(ctx.assets, "fonts/hud.ttf")) } catch (_: Throwable) {}
@@ -464,7 +468,7 @@ class Runner(private val ctx: Context) {
                 // Hình đang qua GPU: bitmap chỉ dùng cho ảnh cảnh báo / huấn luyện nên cũng chỉ đổi 4 lần/giây
                 val gpuShow = (dec as? CameraSource)?.previewing == true || (dec as? UsbCamSource)?.previewing == true
                 var shownBmp = lastBmp
-                if (shownBmp == null || shownBmp.height != dh || !(HudRenderer.reflect || gpuShow) || nowConv - lastConv >= REFLECT_CONV_MS) {
+                if (shownBmp == null || shownBmp.height != dh || !(HudRenderer.reflect || gpuShow) || nowConv - lastConv >= (if (box.watching) BOX_CONV_MS else REFLECT_CONV_MS)) {
                     conv.convert(yuv, DW, dh, rgb)
                     bmp.setPixels(rgb, 0, DW, 0, 0, DW, dh)
                     lastConv = nowConv
@@ -680,6 +684,8 @@ class Runner(private val ctx: Context) {
         var shownAtStatus = 0
         var lastYoloMs = -1L
         var riskRun = 0
+        var riskSince = 0L
+        var boxWords = ""
         var alertUntil = 0L
         var cautionUntil = 0L
         var lastFrameAt = SystemClock.elapsedRealtime()
@@ -752,9 +758,11 @@ class Runner(private val ctx: Context) {
             }
             // Mức 2 (nguy hiểm): liên tục >= 3 khung (~100 ms) mới kích hoạt tiếng tít + viền đỏ, giữ thêm 0,6 s.
             // Mức 1 (chú ý): chỉ viền vàng, không tiếng (giọng đọc thì nhắc nhẹ), giữ thêm 0,3 s cho đỡ nhấp nháy.
-            if (risk >= 2) riskRun++ else riskRun = 0
+            // Tính theo thời gian: lúc chạy nền chỉ dựng 5 hình/s, chờ đủ 3 khung thì báo trễ gần nửa giây.
             val nowMs = SystemClock.elapsedRealtime()
-            val dangerStart = riskRun == 3 && nowMs >= alertUntil
+            if (risk >= 2) { if (riskRun++ == 0) riskSince = nowMs } else riskRun = 0
+            val danger = riskRun >= 3 || (riskRun == 2 && nowMs - riskSince >= 100L)
+            val dangerStart = danger && nowMs >= alertUntil
             val cautionStart = risk == 1 && nowMs >= cautionUntil && nowMs >= alertUntil
             // Ghi nhật ký khi một đợt cảnh báo BẮT ĐẦU (không ghi lặp mỗi khung khi đang kêu)
             if (logOn && warnOn) {
@@ -773,29 +781,15 @@ class Runner(private val ctx: Context) {
                 clips.trigger(shot, info, nowMs)
                 shot.recycle()
             }
-            if (riskRun >= 3) alertUntil = nowMs + 600L
+            if (danger) alertUntil = nowMs + 600L
             if (risk >= 1) boostUntil = nowMs + 3000L   // có nguy cơ: NPU đủ 20 lần/giây trong 3 s
             if (risk == 1) cautionUntil = nowMs + 300L
 
             // Giọng đọc: câu theo loại cảnh báo (không đọc tên xe)
             if (warnOn && useVoice()) {
                 voice.volume = beepVolume / 100f
-                val kind = HudRenderer.riskKind
-                if (riskRun >= 3) {
-                    val t = when (kind) {
-                        "cutin" -> if (HudRenderer.cutInLeft) "Xe cắt đầu bên trái" else "Xe cắt đầu bên phải"
-                        "tail", "gap" -> "Quá gần, giảm tốc"
-                        else -> "Phanh! Xe phía trước"
-                    }
-                    voice.say(t, urgent = true, minGapMs = 2500L)
-                } else if (cautionStart) {
-                    val t = when (kind) {
-                        "cutin" -> if (HudRenderer.cutInLeft) "Xe cắt đầu bên trái" else "Xe cắt đầu bên phải"
-                        "tail", "gap" -> "Giữ khoảng cách"
-                        else -> "Chú ý xe phía trước"
-                    }
-                    voice.say(t, urgent = false, minGapMs = 6000L)
-                }
+                if (danger) voice.say(alertWords(2), urgent = true, minGapMs = 2500L)
+                else if (cautionStart) voice.say(alertWords(1), urgent = false, minGapMs = 6000L)
             }
             // Xe trước đã chạy (đang đứng chờ)
             if (HudRenderer.consumeLeadMoved()) {
@@ -809,6 +803,15 @@ class Runner(private val ctx: Context) {
             val alert = warnOn && nowMs < alertUntil
             val cautionNow = warnOn && !alert && nowMs < cautionUntil
             if (cautionOn != cautionNow) cautionOn = cautionNow
+            if (box.connected) {
+                val lv = if (alert) 2 else if (cautionNow) 1 else 0
+                // Câu cảnh báo giữ nguyên trong lúc viền còn sáng, vì khung hiện tại có thể đã hết nguy hiểm
+                if (risk > 0) boxWords = alertWords(lv.coerceAtLeast(1))
+                val scan = r != null && !r.noAi && camState != 2
+                val m = if (scan) HudRenderer.leadM else Float.NaN
+                box.push(BoxLink.State(m, if (lv > 0) boxWords else if (!scan) "AI chưa chạy" else if (m.isNaN()) "Đường thoáng" else HudRenderer.leadWhat.lowercase().replaceFirstChar { it.uppercase() },
+                    lv, scan, signLimit()), job.bmp, pic)
+            }
 
             if (capFps && !live) {
                 val now = System.nanoTime()
@@ -857,12 +860,18 @@ class Runner(private val ctx: Context) {
         }
     }
 
+    private fun alertWords(level: Int): String = when (HudRenderer.riskKind) {
+        "cutin" -> if (HudRenderer.cutInLeft) "Xe cắt đầu bên trái" else "Xe cắt đầu bên phải"
+        "tail", "gap" -> if (level >= 2) "Quá gần, giảm tốc" else "Giữ khoảng cách"
+        else -> if (level >= 2) "Phanh! Xe phía trước" else "Chú ý xe phía trước"
+    }
+
     // Chính sách giảm tải theo mức nhiệt. YOLO luôn chạy (chỉ giãn nhịp) vì là nguồn cảnh báo va chạm;
     // model quen với 20 Hz nên chỉ hạ nhịp suy luận ở mức nặng nhất.
     private fun applyThermal(lv: Int) {
         level = lv
         displayEvery = when {
-            ecoMode && !phoneVisible() -> 4      // không ai nhìn màn hình điện thoại: đủ cho ô camera trên xe (4 hình/s)
+            ecoMode && !phoneVisible() -> if (box.watching) 2 else 4   // không ai nhìn điện thoại: dựng ít hình, box đang xem thì ~10 hình/s
             thermalAuto && lv >= 3 -> 2
             else -> 1
         }

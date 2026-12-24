@@ -11,6 +11,8 @@ Completed:
 - Khoảng cách hiện cả khi chỉ chạy YOLOX.
 - Tách MainActivity.kt thành Runner.kt, LaneUi.kt, MainActivity.kt.
 - Thêm CoreTest: đo khoảng cách, cảnh báo, theo dõi hộp, comma.ai hỏng.
+- BoxLink: gửi hình và cảnh báo sang ô LANE trên EVLauncher 0.5.0, ghép bằng mã 6 số. Có BoxLinkTest.
+- Cảnh báo đỏ tính theo thời gian, không chậm đi khi app chạy nền.
 
 Pending (từ bản trước, chưa làm):
 - R1.0 latency instrumentation, test 70mai.

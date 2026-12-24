@@ -472,6 +472,16 @@ internal fun BoxScope.SettingsPanel(runner: Runner, land: Boolean, onPick: () ->
             RowLine(); NavRow("Chạy video test", desc = "Chọn video, xác nhận rồi chạy", onClick = onPick)
         }
 
+        SectionTitle("Box trên xe")
+        SettingsCard {
+            SwitchRow("Gửi sang EVLauncher", "Box và điện thoại phải chung một Wi‑Fi, dễ nhất là box bắt điểm phát sóng của điện thoại.", runner.box.on) { runner.box.switch(it) }
+            if (runner.box.on) {
+                RowLine(); NavRow("Mã ghép", runner.box.code, "Nhập mã này trong ô LANE trên box, chỉ một lần.")
+                RowLine(); NavRow("Kết nối", if (runner.box.connected) "Đã nối" else "Chưa có box", runner.box.error.ifEmpty { null })
+                RowLine(); NavRow("Đổi mã ghép", desc = "Box đang nối sẽ phải nhập lại mã mới.") { runner.box.changeCode() }
+            }
+        }
+
         SectionTitle("Cảnh báo")
         SettingsCard {
             SwitchRow("Cảnh báo va chạm", "Âm báo và viền đỏ khi sắp va chạm; viền vàng khi cần chú ý.", runner.warnOn) { runner.warnOn = it }
