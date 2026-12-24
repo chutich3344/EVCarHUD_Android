@@ -51,6 +51,30 @@ class CoreTest {
         assertTrue(HudRenderer.leadM.isNaN())
     }
 
+    // Đầu ra comma.ai có xe dẫn đầu cách d mét
+    private fun lead(d: Float) = HudRenderer.straightOut().also { it[1907] = d; it[2051] = 5f }
+
+    @Test fun jumpyLeadWithoutBoxIsNotShown() {
+        for (d in listOf(131f, 40f, 95f, 22f, 70f, 131f, 12f, 55f, 88f, 30f, 131f, 131f, 131f, 131f, 131f, 131f, 131f, 131f, 131f, 131f)) {
+            frame(emptyList(), 0f, out = lead(d))
+            assertTrue("$d", HudRenderer.leadM.isNaN())
+        }
+        frame(listOf(car(30f)), 0f, out = lead(12f))       // comma.ai đoán bừa, YOLOX thấy xe thật ở 30 m
+        assertEquals(30f, HudRenderer.leadM, 2f)
+    }
+
+    @Test fun steadyLeadWithoutBoxIsShown() {
+        repeat(10) { frame(emptyList(), 60f, out = lead(80f - it)) }
+        assertEquals(71f, HudRenderer.leadM, 0.5f)
+    }
+
+    @Test fun leadAloneStillWarns() {
+        var worst = 0; var d = 30f
+        repeat(18) { worst = maxOf(worst, frame(emptyList(), 50f, out = lead(d))); d -= 1.2f }
+        assertEquals(2, worst)
+        assertFalse(HudRenderer.leadM.isNaN())
+    }
+
     @Test fun fastClosingIsDanger() {
         var worst = 0; var d = 30f
         repeat(18) { worst = maxOf(worst, frame(listOf(car(d)), 50f)); d -= 1.2f }   // áp sát 12 m/s

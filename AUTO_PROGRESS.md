@@ -19,6 +19,7 @@ Completed:
 - Giao diện điện thoại mới theo bản mô phỏng tối giản đã duyệt: Kit.kt (nút, chữ, chuyển động), Drive.kt (màn lái), Screens.kt (cài đặt,
   Nâng cao, ghép box, xem lại, lần đầu mở app), FitPage.kt (kéo vạch, Tự căn), LaneApp.kt (điều hướng, hộp thoại), AndroidHost.kt (phần Android).
   Lớp vẽ của comma.ai giữ như cũ. Ảnh gửi sang box và ảnh xem lại cảnh báo vẫn vẽ đủ chữ như cũ (HudRenderer.drawLabels). Có LaneUiTest.
+- Số khoảng cách: xe chỉ comma.ai thấy phải đo ổn định 0,7 s và dưới 100 m mới hiện; YOLOX thấy thì hiện ngay. Luật cảnh báo không đổi.
 
 Pending:
 - Đo trễ thật với 70mai: quay đồng hồ bấm giờ, chụp chung đồng hồ và màn hình LANE. Mục tiêu 0,5 s, CHƯA ĐO.

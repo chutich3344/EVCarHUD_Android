@@ -132,8 +132,21 @@ object HudRenderer {
     private var movedFired = false
 
     // Gọi khi bắt đầu chạy video mới
+    // Xe chỉ comma.ai thấy, YOLOX không khoanh được: đo ổn định liên tục SOLO_US mới hiện số. Camera không nhìn ra đường
+    // (chĩa xuống sàn, che ống kính) thì comma.ai đoán bừa, số nhảy lung tung. Cảnh báo không đi qua bộ lọc này.
+    private var soloD = Float.NaN
+    private var soloSince = 0L
+    private const val SOLO_US = 700_000L
+    private const val SOLO_MAX_M = 100f
+    private fun soloSteady(d: Float, pts: Long): Boolean {
+        if (soloD.isNaN() || abs(d - soloD) > max(3f, soloD * 0.15f)) soloSince = pts
+        soloD = d
+        return d <= SOLO_MAX_M && pts - soloSince >= SOLO_US
+    }
+
     fun resetRisk() {
         stopSince = -1L
+        soloD = Float.NaN
         histN = 0; histHead = 0
         dSmooth = Float.NaN
         closingSmooth = 0f
@@ -810,6 +823,8 @@ object HudRenderer {
         val vEgo = warnSpeedKmh / 3.6f
         var dNear = Float.NaN
         var nearDet: Detection? = null
+        var boxNear = Float.NaN          // vật gần nhất trên đường đi mà YOLOX khoanh được
+        var boxDet: Detection? = null
         if (hasLead) { dNear = lx; nearDet = leadDet }
         for (d in focus) {
             if (d === leadDet) continue
@@ -817,6 +832,7 @@ object HudRenderer {
             val py = d.y2 * cam.scale
             if (!inBand(pl, pr, px, py, TIGHT_MARGIN)) continue   // chỉ vật cản thật sự trên quỹ đạo
             val gd = objDist(cam, d)
+            if (boxNear.isNaN() || gd < boxNear) { boxNear = gd; boxDet = d }
             if (dNear.isNaN() || gd < dNear) { dNear = gd; nearDet = d }
         }
         val closing = trackClosing(ptsUs, dNear)
@@ -936,8 +952,11 @@ object HudRenderer {
         }
         // Số hiện ra là vật gần nhất trên đường đi, đúng vật mà cảnh báo đang xét. Trước đây chỉ lấy xe dẫn đầu của comma.ai,
         // nên tắt comma.ai là số luôn "--" dù YOLOX vẫn thấy xe phía trước.
-        val shown = riskDist.takeIf { !it.isNaN() && it < 200f } ?: Float.NaN
-        val seen = nearDet
+        val solo = hasLead && nearDet == null
+        val trust = !solo || soloSteady(lx, ptsUs) || level > 0
+        if (!solo) soloD = Float.NaN
+        val shown = (if (trust) riskDist else boxNear).takeIf { !it.isNaN() && it < 200f } ?: Float.NaN
+        val seen = if (trust) nearDet else boxDet
         val what = when {
             shown.isNaN() -> "KHOẢNG CÁCH"
             seen != null -> if (seen.cls == 0) "NGƯỜI / XE MÁY" else clsName(seen.cls).uppercase()
