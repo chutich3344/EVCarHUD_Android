@@ -3,8 +3,6 @@
 name: Export YOLOX
 
 on:
-  push:
-    paths: [tools/yolox_export.py, .github/workflows/export-yolox.yml]
   workflow_dispatch:
 
 permissions:

@@ -1,3 +1,5 @@
+> **Nhánh lane/adas-only (24/12/2026):** LANE chỉ còn ADAS. Các mục bản đồ, chỉ đường, HERE, VietMap, trạm sạc, thời tiết, đồng hồ tốc độ, Android Auto và Cloudflare Worker bên dưới không còn áp dụng. Các mục camera, che capo, cảnh báo, nhiệt và huấn luyện YOLOX vẫn dùng. `MainActivity.kt` đã tách thêm `Runner.kt` và `LaneUi.kt`. App mới tên gói là `com.evcarhud.lane`, cài song song với app cũ, nhật ký chép vào `Download/LANE`.
+
 # EVCarHUD – thay đổi sau buổi test 19/10
 
 File đã sửa: `MainActivity.kt`, `Hud.kt`, `CameraSource.kt`.

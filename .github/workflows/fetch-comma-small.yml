@@ -3,8 +3,6 @@
 name: Fetch comma small model
 
 on:
-  push:
-    paths: [.github/workflows/fetch-comma-small.yml]
   workflow_dispatch:
 
 permissions:

@@ -10,12 +10,13 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.evcarhud.app"
+        // Tên gói riêng: cài song song với bản EVCarHUD cũ, không đè mất bản cũ
+        applicationId = "com.evcarhud.lane"
         minSdk = 29
         targetSdk = 37
         // Mỗi lần build trên GitHub tăng số phiên bản (Play Store bắt buộc versionCode mới cho mỗi lần tải lên)
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
-        versionName = "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        versionName = "2.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -44,7 +45,7 @@ android {
         release {
             if (System.getenv("PLAY_KEY_PASS") != null) signingConfig = signingConfigs.getByName("upload")
             optimization {
-                // Tạm tắt rút gọn mã cho bản Play thử nghiệm (ONNX Runtime, MapLibre, Car App dùng reflection)
+                // Tạm tắt rút gọn mã cho bản Play thử nghiệm (ONNX Runtime dùng reflection)
                 enable = false
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
             }
@@ -56,7 +57,6 @@ android {
     }
     buildFeatures {
         compose = true
-        aidl = true
     }
 
     androidResources { noCompress += "onnx" }
@@ -73,11 +73,6 @@ android {
 dependencies {
     // Đọc webcam / camera USB chuẩn UVC qua OTG (Maven Central) cho máy không hỗ trợ camera ngoài qua Camera2
     implementation("com.herohan:UVCAndroid:1.0.13")
-    // Trang Bản đồ: bản đồ vector + nhà 3D (ô vector HERE qua Worker)
-    implementation("org.maplibre.gl:android-sdk:11.8.8")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    // Màn hình trên Android Auto (ô Android Auto của xe)
-    implementation("androidx.car.app:app:1.4.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
@@ -96,6 +91,8 @@ dependencies {
     implementation(libs.androidx.camera.view)
 
     testImplementation(libs.junit)
+    // Chạy bộ tính khoảng cách / cảnh báo trên máy build, không cần điện thoại
+    testImplementation("org.robolectric:robolectric:4.14.1")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))

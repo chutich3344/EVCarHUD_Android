@@ -6,10 +6,10 @@ import android.provider.MediaStore
 import android.util.Log
 import java.io.File
 
-// Chép mọi file app ghi (nhật ký nhiệt, nhật ký cảnh báo, ảnh cảnh báo, ảnh huấn luyện) vào Download/EVCarHUD,
+// Chép mọi file app ghi (nhật ký nhiệt, nhật ký cảnh báo, ảnh cảnh báo, ảnh huấn luyện) vào Download/LANE,
 // giữ nguyên thư mục con. File đã chép lần trước (cùng thư mục, cùng tên) thì bỏ qua. Gọi ngoài luồng UI.
 object DownloadExport {
-    private const val ROOT = "Download/EVCarHUD"
+    private const val ROOT = "Download/LANE"
 
     // Trả về câu báo kết quả cho dòng trạng thái
     fun saveAll(ctx: Context): String {

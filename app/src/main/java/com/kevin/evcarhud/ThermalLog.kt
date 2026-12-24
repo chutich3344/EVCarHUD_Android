@@ -54,13 +54,13 @@ class ThermalLog(private val ctx: Context) {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, f.name)
             put(MediaStore.MediaColumns.MIME_TYPE, "text/csv")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/EVCarHUD")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/LANE")
         }
         val resolver = from.contentResolver
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
         return try {
             resolver.openOutputStream(uri)?.use { o -> f.inputStream().use { it.copyTo(o) } } ?: throw IllegalStateException("no stream")
-            "Download/EVCarHUD/" + f.name
+            "Download/LANE/" + f.name
         } catch (e: Throwable) {
             Log.w("ThermalLog", "lưu vào Download lỗi", e)
             try { resolver.delete(uri, null, null) } catch (_: Throwable) {}

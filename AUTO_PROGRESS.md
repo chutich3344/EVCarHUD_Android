@@ -1,26 +1,20 @@
 # LANE AUTO PROGRESS
 
-STATUS=READY_FOR_HANDOFF
-ACTIVE_AGENT=NONE
-NEXT_AGENT=CODEX
-BRANCH=lane/auto-development
-SOURCE_SHA=04e1a2d
-
-CURRENT_TASK=R1.0 Latency Diagnostic
+STATUS=IN_PROGRESS
+ACTIVE_AGENT=CLAUDE
+BRANCH=lane/adas-only
+SOURCE_SHA=87707f8
 
 Completed:
-- Repository cloned.
-- Development branch created.
-- Runner V2 copied and adapted.
-- Master task created.
+- Bỏ bản đồ, chỉ đường, trạm sạc, thời tiết, kẹt xe, thẻ nhạc, màn hình Android Auto, Worker, bộ chạy AI tự động.
+- comma.ai tắt thì không nạp; nạp hỏng hoặc hỏng giữa chừng thì YOLOX vẫn chạy. Bản nhẹ có thể chạy CPU.
+- Khoảng cách hiện cả khi chỉ chạy YOLOX.
+- Tách MainActivity.kt thành Runner.kt, LaneUi.kt, MainActivity.kt.
+- Thêm CoreTest: đo khoảng cách, cảnh báo, theo dõi hộp, comma.ai hỏng.
 
-Pending:
-- Validate runner configuration.
-- Verify dual AI switching.
-- Implement R1.0 latency instrumentation.
-- Build diagnostic APK.
-- Test 70mai and wired Android Auto.
+Pending (từ bản trước, chưa làm):
+- R1.0 latency instrumentation, test 70mai.
 
-BUILD=NOT TESTED
+BUILD=xem GitHub Actions "Build LANE"
 DEVICE_TEST=NOT TESTED
 VEHICLE_TEST=NOT TESTED

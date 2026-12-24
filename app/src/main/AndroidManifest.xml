@@ -6,7 +6,6 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
-    <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Tự nối Wi‑Fi camera hành trình (DashcamScan.kt) -->
@@ -14,17 +13,9 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
-    <!-- Android Auto: app dẫn đường tự vẽ bản đồ (CarHud.kt) -->
-    <uses-permission android:name="androidx.car.app.NAVIGATION_TEMPLATES" />
-    <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
-
-    <queries>
-        <intent><action android:name="com.wazemod.api.action.REQUEST_ACCESS" /></intent>
-        <intent><action android:name="com.wazemod.api.action.BIND" /></intent>
-    </queries>
 
     <application
         android:allowBackup="true"
@@ -49,7 +40,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Cắm webcam (UVC): Android hỏi "Mở bằng EVCarHUD?", chọn Luôn luôn thì lần sau tự cấp quyền -->
+            <!-- Cắm webcam (UVC): Android hỏi "Mở bằng LANE?", chọn Luôn luôn thì lần sau tự cấp quyền -->
             <intent-filter>
                 <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
             </intent-filter>
@@ -58,36 +49,11 @@
                 android:resource="@xml/usb_device_filter" />
         </activity>
 
-        <!-- Android Auto: màn hình EVCarHUD trên ô Android Auto của xe -->
-        <meta-data
-            android:name="com.google.android.gms.car.application"
-            android:resource="@xml/automotive_app_desc" />
-        <meta-data
-            android:name="androidx.car.app.minCarApiLevel"
-            android:value="1" />
-        <service
-            android:name=".HudCarService"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="androidx.car.app.CarAppService" />
-                <category android:name="androidx.car.app.category.NAVIGATION" />
-            </intent-filter>
-        </service>
-        <!-- Giữ camera + GPS chạy khi đang dùng trên xe (màn hình điện thoại tắt) -->
+        <!-- Giữ camera + GPS chạy khi màn hình điện thoại tắt -->
         <service
             android:name=".HudFgService"
             android:exported="false"
             android:foregroundServiceType="camera|location" />
-        <!-- Đọc bài đang phát (YouTube Music, Spotify...) cho thẻ nhạc trên xe -->
-        <service
-            android:name=".MediaWatch"
-            android:exported="true"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
-
         <!-- Chia sẻ file nhật ký nhiệt (Cài đặt › Thông tin › Nhật ký nhiệt) -->
         <provider
             android:name="androidx.core.content.FileProvider"
