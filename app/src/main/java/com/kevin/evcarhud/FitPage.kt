@@ -168,7 +168,7 @@ private fun Handle(name: String, pct: Int, y: Float, right: Dp, color: Color, he
 @Composable
 private fun FitSteps(f: FitView, left: Dp, horizon: Float, hood: Float) {
     fun pct(v: Float) = "${(v * 100).roundToInt()}%"
-    Column(Modifier.offset(28.dp + left, 74.dp).pop(ms = 360, ease = Slip).width(330.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xF50D0D0D))
+    Column(Modifier.offset(28.dp + left, 74.dp).pop(ms = 360, ease = Slip).width(372.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xF50D0D0D))
         .padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 12.dp)) {
         if (f.comma) {
             Tick(if (f.lanes) "Thấy đủ hai vạch làn" else "Tìm hai vạch làn", if (f.lanes) 2 else 1, 40.dp, 18)
