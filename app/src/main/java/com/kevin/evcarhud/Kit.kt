@@ -96,7 +96,7 @@ internal fun T(text: String, size: Int, modifier: Modifier = Modifier, weight: I
     Text(text, modifier, maxLines = maxLines, softWrap = maxLines > 1, style = TextStyle(
         color = color, fontSize = size.sp, fontWeight = FontWeight(weight), fontFamily = LocalLaneFont.current,
         lineHeight = (size * line).sp, letterSpacing = if (tight) (size * -0.02f).sp else TextUnit.Unspecified,
-        fontFeatureSettings = if (tnum) "tnum" else null, textAlign = align ?: TextAlign.Unspecified))
+        fontFeatureSettings = if (tnum) "tnum" else null, textAlign = align ?: TextAlign.Start))
 }
 
 // Hiện ra một lần khi vào màn (hoặc khi key đổi)
