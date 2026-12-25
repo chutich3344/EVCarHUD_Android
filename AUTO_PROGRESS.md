@@ -33,6 +33,12 @@ Completed:
 - Đèn giao thông: đọc màu đỏ / vàng / xanh ngay từ ảnh YOLO đã nhìn; đang chạy nhanh tới đèn đỏ mà chưa giảm tốc thì nhắc vàng.
 - comma.ai bản 14/12/2026 (openpilot 1.0), tên tệp mới; NPU không chạy được thì tự lùi về bản nhẹ cũ. YOLOX vẫn là bản Tiny.
 
+- Cài đặt gọn còn một trang 6 dòng: âm báo, loại đường, nguồn hình, gửi sang box, căn camera, gửi nhật ký. Bỏ cả phần Nâng cao, xem lại cảnh báo,
+  chạy video thử, thu ảnh huấn luyện. Các mức cũ (comma.ai, tiết kiệm nhiệt, âm lượng...) về mặc định một lần khi cập nhật (tidyPrefs).
+- Nhật ký: LogShare.kt gom tóm tắt, nhật ký cam (camlog.txt, còn cả khi app bị đóng), nhiệt, cảnh báo và ảnh vào một zip, mở thẳng Google Drive để lưu.
+- Đổi sang cam hành trình nhanh hơn: cam đã nối thì bấm một cái là mở, 70mai không dò cổng và không mở thử hai lần, nối Wi-Fi song song lúc tắt nguồn cũ,
+  vào được Wi-Fi là mở ngay. Thời gian thật nằm ở dòng "đổi sang ..." trong nhật ký. CHƯA ĐO với cam thật.
+
 Pending:
 - Thử trên xe: nhiệt độ máy với comma.ai mới (nặng hơn bản cũ khi chạy CPU), màu đèn ở Việt Nam, xe máy đông. CHƯA THỬ.
 - Đo trễ thật với 70mai: quay đồng hồ bấm giờ, chụp chung đồng hồ và màn hình LANE. Mục tiêu 0,5 s, CHƯA ĐO.

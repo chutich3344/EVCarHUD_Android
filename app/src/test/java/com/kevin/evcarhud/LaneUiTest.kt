@@ -4,15 +4,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.font.FontFamily
-import java.util.Calendar
-import java.util.GregorianCalendar
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -42,38 +39,32 @@ class LaneUiTest {
         override val lastCam: String? = null
         override fun askPermission(done: (Boolean) -> Unit) = done(true)
         override fun startCamera() { starts++ }
-        override fun pickVideo() {}
         override fun wifiNear() = listOf("70mai_A810")
         override fun wifiJoin(ssid: String, pass: String, done: (Boolean) -> Unit) = done(false)
         override fun wifiProbe(say: (String) -> Unit, done: (String?) -> Unit) = done(null)
         override fun wifiCancel() {}
-        var copies = 0
-        override fun copyCamLog() { copies++ }
-        override fun shareThermal() = false
+        var logs = 0
+        override fun sendLog() { logs++ }
+        var ready = false
+        override fun camReady() = ready
         override fun measured() = 5f
-        override fun events() = listOf(EventView("a", "Xe cắt đầu", "Hôm nay 18:12", "", "Cách 6 m", null))
-        override fun thumb(e: EventView): ImageBitmap? = null
-        override fun shots(e: EventView) = emptyList<ImageBitmap>()
-        override fun mark(e: EventView, ok: Boolean?) {}
     }
 
     private fun open(first: Boolean = false): Pair<Runner, Host> {
         val ctx = RuntimeEnvironment.getApplication()
         ctx.getSharedPreferences("evcarhud", 0).edit().clear().putBoolean("boxOn", false).commit()
         val r = Runner(ctx); val h = Host(first)
-        ui.setContent { LaneApp(r, h, FontFamily.Default, null, {}, splash = false) { m -> Box(m) } }
+        ui.setContent { LaneApp(r, h, FontFamily.Default, splash = false) { m -> Box(m) } }
         return r to h
     }
 
-    @Test fun cameraErrorSaysWhyAndCopiesLog() {
+    @Test fun cameraErrorSaysWhyAndSendsLog() {
         val (r, h) = open()
         r.camKind = CamKind.WIFI; r.status = "Lỗi: Điện thoại chưa vào Wi-Fi của camera. | mở lại camera sau 2 s"; r.running = true
         ui.waitForIdle()
         ui.onNodeWithText("Điện thoại chưa vào Wi-Fi của camera. LANE đang tự thử lại.").assertIsDisplayed()
-        ui.onNodeWithText("Sao chép nhật ký").performClick()
-        ui.waitForIdle()
-        assertEquals(1, h.copies)
-        ui.onNodeWithText("Đã sao chép").assertIsDisplayed()
+        ui.onNodeWithText("Gửi nhật ký").performClick()
+        assertEquals(1, h.logs)
     }
 
     @Test fun blockedLocalNetworkIsExplained() {
@@ -99,12 +90,51 @@ class LaneUiTest {
         assertTrue(r.mute)
         assertEquals(HudRenderer.MODE_HIGHWAY, r.roadMode)
         assertTrue("phải nhớ cho lần mở sau", Runner(RuntimeEnvironment.getApplication()).mute)
-        ui.onNodeWithText("Nâng cao").performClick()
-        ui.onNodeWithText("Nhật ký, thử máy").performClick()
-        ui.onNodeWithText("Xem lại cảnh báo").performClick()
-        ui.waitUntil(5000) { try { ui.onNodeWithText("Xe cắt đầu").assertExists(); true } catch (_: AssertionError) { false } }
-        ui.onNodeWithText("Xe cắt đầu").performClick()
-        ui.onNodeWithText("Báo đúng").assertIsDisplayed()
+        ui.onNodeWithText("Nâng cao").assertDoesNotExist()
+        ui.onNodeWithText("Gửi nhật ký").performClick()
+        assertEquals(1, h.logs)
+        ui.onNodeWithText("Căn camera").performClick()
+        ui.onNodeWithText("Số mét sai?").performClick()
+        ui.onNodeWithText("Xe trước cách bao nhiêu mét?").assertIsDisplayed()
+    }
+
+    @Test fun knownDashcamOpensInOneTap() {
+        val (r, h) = open()
+        h.ready = true
+        ui.onNodeWithContentDescription("Mở cài đặt").performClick()
+        ui.onNodeWithText("Cam hành trình").performClick()
+        ui.waitForIdle()
+        assertEquals(CamKind.WIFI, r.camKind)
+        assertEquals(1, h.starts)
+        ui.onNodeWithText("Chọn camera").assertDoesNotExist()
+        ui.mainClock.advanceTimeBy(3000)
+        ui.onNodeWithText("Cam hành trình").performClick()      // bấm lần nữa: chọn cam khác
+        ui.mainClock.advanceTimeBy(2000)
+        ui.onNodeWithText("Chọn camera").assertIsDisplayed()
+    }
+
+    // Máy đã tắt comma.ai ở bản cũ: nút không còn nữa nên phải trở về mặc định, số đã căn thì giữ
+    @Test fun removedSettingsReturnToDefault() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val p = ctx.getSharedPreferences("evcarhud", 0)
+        p.edit().clear().putBoolean("commaOn", false).putBoolean("reflect", true).putFloat("camH", 1.5f).putFloat("horizon", 0.47f).commit()
+        val r = Runner(ctx)
+        assertTrue(r.commaOn); assertFalse(r.reflect)
+        assertEquals(1.5f, r.camH, 0f); assertEquals(0.47f, r.horizon, 0f)
+        r.hoodAuto = false; r.savePrefs()
+        assertFalse("chỉ dọn một lần", Runner(ctx).hoodAuto)
+    }
+
+    @Test fun logZipHasSummaryAndCameraLog() {
+        val ctx = RuntimeEnvironment.getApplication()
+        java.io.File(ctx.filesDir, "camlog.txt").writeText("cam 70mai")
+        java.io.File(ctx.getExternalFilesDir(null), "alerts/clips/20261225_200000").apply { mkdirs() }.resolve("info.txt").writeText("x")
+        val z = java.util.zip.ZipFile(LogShare.zip(ctx, "LANE thử"))
+        assertEquals(setOf("tom-tat.txt", "camlog.txt", "canh-bao/anh/20261225_200000/info.txt"), z.entries().toList().map { it.name }.toSet())
+        assertEquals("LANE thử", z.getInputStream(z.getEntry("tom-tat.txt")).reader().readText())
+        assertTrue(LogShare.send(ctx, java.io.File(z.name)))
+        val sent = org.robolectric.Shadows.shadowOf(ctx).nextStartedActivity
+        assertEquals("com.google.android.apps.docs", sent.`package`)
     }
 
     @Test fun firstRunEndsInTheDrivingScreen() {
@@ -133,12 +163,6 @@ class LaneUiTest {
         assertEquals(Triple("Phanh!", "Xe cắt đầu bên phải", "moto"), alertText("cutin", 2, 3, false))
         assertEquals("Giữ khoảng cách", alertText("ttc", 1, 2, false).first)
         assertEquals("man", alertText("near", 2, 0, false).third)
-        assertEquals("Xe cắt đầu", eventName("Mức 2 · xe cắt đầu bên trái · Xe máy · 6 m · 30 km/h"))
-        assertEquals("Người phía trước", eventName("Mức 2 · TTC · Người · 9 m · 30 km/h"))
-        val now = GregorianCalendar(2026, Calendar.DECEMBER, 24, 20, 0)
-        assertEquals("Hôm nay 18:12", whenText("20261224_181200", now))
-        assertEquals("Hôm qua 21:05", whenText("20261223_210500", now))
-        assertEquals("20/12 08:31", whenText("20261220_083100", now))
     }
 
     @Test fun autoFitNeedsHorizonOnlyWhenCommaRuns() {

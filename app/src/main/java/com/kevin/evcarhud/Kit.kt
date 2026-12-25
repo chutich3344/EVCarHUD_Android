@@ -21,7 +21,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,11 +30,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -161,57 +157,6 @@ internal fun Knob(on: Boolean) {
 
 /* ---------- Dòng cài đặt ---------- */
 @Composable internal fun Line() = Box(Modifier.fillMaxWidth().height(1.dp).background(Hair))
-
-@Composable
-private fun RowText(title: String, desc: String?, modifier: Modifier = Modifier, bold: Boolean = false) = Column(modifier) {
-    T(title, 17, weight = if (bold) 700 else 400)
-    if (!desc.isNullOrEmpty()) T(desc, 14, Modifier.padding(top = 2.dp), color = Color(0xFFB0B0B4), line = 1.35f)
-}
-
-@Composable
-internal fun SwitchRow(title: String, desc: String?, on: Boolean, onToggle: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onToggle).padding(horizontal = 4.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        RowText(title, desc, Modifier.weight(1f)); Knob(on)
-    }
-    Line()
-}
-
-@Composable
-internal fun NavRow(title: String, desc: String? = null, bold: Boolean = false, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        RowText(title, desc, Modifier.weight(1f), bold); T("›", 24, color = Color(0xFF9A9A9F))
-    }
-    Line()
-}
-
-@Composable
-internal fun InfoRow(title: String, desc: String) {
-    RowText(title, desc, Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 14.dp)); Line()
-}
-
-@Composable
-internal fun SegRow(title: String, desc: String?, labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 14.dp)) {
-        T(title, 17)
-        Seg(labels, selected, Modifier.padding(top = 10.dp, bottom = 4.dp), 14, 44.dp, onSelect)
-        if (desc != null) T(desc, 14, Modifier.padding(top = 2.dp), color = Color(0xFFB0B0B4), line = 1.35f)
-    }
-    Line()
-}
-
-@Composable
-internal fun SlideRow(title: String, value: String, v: Float, range: ClosedFloatingPointRange<Float>, desc: String?,
-                      onDone: () -> Unit = {}, onChange: (Float) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 14.dp)) {
-        Row { T(title, 17, Modifier.weight(1f)); T(value, 17, tnum = true) }
-        Slider(v.coerceIn(range), onChange, Modifier.fillMaxWidth().height(44.dp), valueRange = range, onValueChangeFinished = onDone,
-            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Blue, inactiveTrackColor = Off))
-        if (desc != null) T(desc, 14, color = Color(0xFFB0B0B4), line = 1.35f)
-    }
-    Line()
-}
 
 /* ---------- Hình vẽ ---------- */
 private fun path(d: String): Path = PathParser().parsePathString(d).toPath()

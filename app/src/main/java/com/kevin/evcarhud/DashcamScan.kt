@@ -32,6 +32,14 @@ object DashcamLog {
         Log.i(DTAG, s)
         lines.addLast(fmt.format(java.util.Date()) + " " + s)
         while (lines.size > 200) lines.removeFirst()
+        try { file?.let { if (it.length() > 300_000L) it.renameTo(java.io.File(it.path + ".cu")); it.appendText(lines.last() + "\n") } } catch (_: Throwable) {}
+    }
+    // Ghi cả ra tệp: app bị đóng giữa chừng thì lần sau gửi nhật ký vẫn còn
+    private var file: java.io.File? = null
+    @Synchronized fun keepIn(ctx: Context) {
+        if (file != null) return
+        file = java.io.File(ctx.filesDir, "camlog.txt")
+        add("---- mở app ${java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US).format(java.util.Date())}")
     }
     @Synchronized fun text(): String = lines.joinToString("\n")
 
@@ -147,6 +155,19 @@ object DashcamWifi {
         try { latch.await(20, TimeUnit.SECONDS) } catch (_: Throwable) {}
     }
 
+    // Chờ máy vào cùng mạng với cam (người lái vừa bật Wi‑Fi cam, hoặc Android nối chậm). Vào được là đi tiếp ngay.
+    fun waitNear(ctx: Context, url: String, maxMs: Long, alive: () -> Boolean) {
+        val host = Cam70.hostOf(url) ?: return
+        if (!host.startsWith("192.168.")) return
+        val t0 = SystemClock.elapsedRealtime()
+        while (alive() && SystemClock.elapsedRealtime() - t0 < maxMs) {
+            if (wifiIps(ctx).any { sameNet(it, host) }) break
+            SystemClock.sleep(150)
+        }
+        val ms = SystemClock.elapsedRealtime() - t0
+        if (ms > 300) DashcamLog.add("chờ Wi‑Fi cam $ms ms")
+    }
+
     fun release(ctx: Context) {
         val cb = callback ?: return
         callback = null
@@ -221,7 +242,9 @@ object DashcamProbe {
         8081 to "/", 80 to "/stream", 80 to "/live", 8080 to "/")
 
     fun find(ctx: Context, given: Network?, alive: () -> Boolean, progress: (String) -> Unit): String? {
-        for (h in hosts(ctx, given)) {
+        val all = hosts(ctx, given)
+        quick70(ctx, given, all.take(2))?.let { return it }
+        for (h in all) {
             if (!alive()) return null
             progress("Đang dò $h…")
             // Chọn mạng tới được cam (máy có thể có vài Wi‑Fi cùng lúc, mạng đầu tiên chưa chắc là Wi‑Fi cam)
@@ -252,6 +275,17 @@ object DashcamProbe {
                 progress("Mở thử $url…")
                 if (frameOk(ctx, url)) return url
             }
+        }
+        return null
+    }
+
+    // Cam 70mai nhận đăng ký và trả lời DESCRIBE thì chắc chắn đúng đường dẫn: khỏi dò cổng khác, khỏi mở thử rồi đóng rồi mở lại
+    internal fun quick70(ctx: Context, given: Network?, hosts: List<String>, port: Int = 554): String? {
+        val path = "/livestream/12"
+        for (h in hosts) for (n in (listOf(given) + DashcamWifi.candidates(ctx, h)).distinct()) {
+            val ip = Cam70.ipOn(n, h) ?: continue
+            if (Cam70.register(Cam70.Link(n, h, ip)) != null || !describeOk(n, h, port, path)) continue
+            return if (port == 554) "rtsp://$h$path" else "rtsp://$h:$port$path"
         }
         return null
     }

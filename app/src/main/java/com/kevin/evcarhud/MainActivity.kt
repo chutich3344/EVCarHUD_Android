@@ -1,7 +1,6 @@
 package com.kevin.evcarhud
 
 import android.content.pm.ActivityInfo
-import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -16,12 +15,8 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -67,14 +62,9 @@ class MainActivity : ComponentActivity() {
             EVCarHUDTheme {
                 val ctx = LocalContext.current.applicationContext
                 val runner = remember { RunnerHolder.get(ctx) }
-                // Chọn video xong thì hỏi xác nhận: Chạy / Huỷ (Huỷ = quay lại như trước, camera chạy lại nếu đang chạy)
-                var video by rememberSaveable { mutableStateOf<Uri?>(null) }
-                val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-                    if (uri != null) video = uri else runner.cancelPick()
-                }
                 val late = remember { arrayOfNulls<AndroidHost>(1) }
                 val perms = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { late[0]?.onAnswer() }
-                val host = remember { AndroidHost(this@MainActivity, runner, { perms.launch(it) }, { picker.launch(arrayOf("video/*")) }).also { late[0] = it; this@MainActivity.host = it } }
+                val host = remember { AndroidHost(this@MainActivity, runner, { perms.launch(it) }).also { late[0] = it; this@MainActivity.host = it } }
 
                 // Đứng yên lâu: hạ độ sáng màn hình (chỉ trong app, không đổi cài đặt máy)
                 val dimScreen = runner.dimStill && runner.dimNow && runner.running
@@ -83,12 +73,11 @@ class MainActivity : ComponentActivity() {
                     a.screenBrightness = if (dimScreen) DIM_BRIGHTNESS else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
                     window.attributes = a
                 }
-                // Đã qua ba bước lần đầu: tự mở camera. Video chỉ để thử, chọn trong Nâng cao.
+                // Đã qua ba bước lần đầu: tự mở camera.
                 LaunchedEffect(Unit) { if (host.helloDone && !runner.cameraRequested && !runner.running) host.startCamera() }
 
                 val cut = WindowInsets.displayCutout.asPaddingValues()
-                LaneApp(runner, host, LaneFont, video?.let { displayName(ctx, it) },
-                    onVideo = { play -> val u = video; video = null; if (play && u != null) runner.playVideo(u) else runner.cancelPick() },
+                LaneApp(runner, host, LaneFont,
                     cutLeft = cut.calculateLeftPadding(LayoutDirection.Ltr), cutRight = cut.calculateRightPadding(LayoutDirection.Ltr),
                     splash = savedInstanceState == null,
                     back = { on, go -> BackHandler(on) { go() } }) { m ->

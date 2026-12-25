@@ -2,6 +2,7 @@ package com.kevin.evcarhud
 
 import android.app.Activity
 import android.content.Context
+import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Picture
@@ -29,6 +30,8 @@ import kotlin.math.roundToInt
 import kotlin.math.tan
 
 private const val TAG = "ModelInfo"
+private const val RETRY_MS = 750L
+private const val WIFI_WAIT_MS = 8_000L  // vừa vào Wi‑Fi cam là mở hình ngay, khỏi đợi lượt thử lại
 internal const val DW = 1024             // độ rộng ảnh hiển thị (≈ độ rộng thật trên màn hình điện thoại)
 private const val REFLECT_CONV_MS = 250L  // chế độ phản chiếu: đổi ảnh camera sang RGB 4 lần/giây
 private const val BOX_CONV_MS = 90L       // ô LANE trên box đang xem: ~10 lần/giây
@@ -106,7 +109,7 @@ class Runner(private val ctx: Context) {
     var frame by mutableStateOf<Bitmap?>(null)
     var running by mutableStateOf(false)
     var hfov by mutableStateOf(63f)       // FOV ngang của camera hành trình (độ)
-    private val prefs = ctx.getSharedPreferences("evcarhud", Context.MODE_PRIVATE)
+    private val prefs = ctx.getSharedPreferences("evcarhud", Context.MODE_PRIVATE).also(::tidyPrefs)
     // Chân trời (tỉ lệ từ trên xuống): nhớ giá trị đã tự hiệu chỉnh lần trước để lần sau khởi động đúng ngay
     var horizon by mutableStateOf(prefs.getFloat("horizon", 0.60f))
     var autoCal by mutableStateOf(prefs.getBoolean("autoCal", true))   // tự hiệu chỉnh chân trời và độ lệch ngang, bật mặc định
@@ -148,7 +151,6 @@ class Runner(private val ctx: Context) {
     }
     // Nhiệt độ pin mục tiêu (°C): bắt đầu giãn nhịp sớm khi pin tiến gần mức này, không chờ Android báo nóng
     var coolTarget by mutableStateOf(prefs.getFloat("coolTarget", 40f).coerceIn(35f, 45f))
-    var capFps by mutableStateOf(true)       // phát đúng nhịp thời gian thực của video
     var thermalLine by mutableStateOf("")
     // Dòng hiệu năng trên HUD (luồng nhiệt ghi, luồng vẽ đọc)
     @Volatile private var perfText = ""
@@ -185,9 +187,8 @@ class Runner(private val ctx: Context) {
         else testBeep()
     }
     private fun remind(t: String, urgent: Boolean = false) { if (mute) return; if (useVoice()) voice.say(t, urgent, 0L) else beeper?.chime() }
-    // Ảnh quanh mỗi lần cảnh báo (xem lại, đánh dấu đúng / nhầm) + thu ảnh huấn luyện
+    // Ảnh quanh mỗi lần cảnh báo, gửi kèm nhật ký
     val clips = AlertClips(ctx)
-    var collectData by mutableStateOf(prefs.getBoolean("collect", false))
     // Chiều cao camera (m) cho đo khoảng cách theo hộp
     var camH by mutableStateOf(prefs.getFloat("camH", 1.22f))
     // Chế độ phản chiếu kính lái: nền đen, lật gương
@@ -281,16 +282,13 @@ class Runner(private val ctx: Context) {
         prefs.edit().putFloat("hoodCut", hoodCut).putBoolean("hoodAuto", hoodAuto).putInt("camKind", camKind.ordinal).putString("streamUrl", streamUrl)
             .putBoolean("alertLog", logOn)
             .putInt("roadMode", roadMode).putBoolean("autoCal", autoCal).putFloat("horizon", horizon)
-            .putInt("alertSound", alertSound).putBoolean("collect", collectData)
+            .putInt("alertSound", alertSound)
             .putFloat("camH", camH).putBoolean("reflect", reflect)
             .putFloat("coolTarget", coolTarget).putBoolean("gpuPreview", gpuPreview).putBoolean("cooler", cooler).putBoolean("ecoMode", ecoMode).putBoolean("commaOn", commaOn).putBoolean("commaSmall", commaSmall)
             .putBoolean("dimStill", dimStill).putBoolean("mute", mute).putFloat("beepVolume", beepVolume).apply()
         HudRenderer.camH = camH
         HudRenderer.reflect = reflect
     }
-    // Góc nhìn của camera Wi‑Fi nhớ riêng, vì camera điện thoại tự đọc góc của nó mỗi lần mở
-    fun saveFov() { if (camKind == CamKind.WIFI) prefs.edit().putFloat("hfovWifi", hfov).apply() }
-    fun logInfo(): String = "Nhật ký: ${alertLog.count} lần trong phiên này, lưu ở ${alertLog.dir.absolutePath}"
 
     val box = BoxLink(prefs)                  // gửi hình và cảnh báo sang ô LANE trên EVLauncher
     val gps = LocationFallback(ctx)           // tốc độ GPS: chỉ dùng để tính cảnh báo, không hiện lên màn hình
@@ -377,35 +375,26 @@ class Runner(private val ctx: Context) {
         videoOn = true
         hadLive = false
         wantCamera = false
-        resumeCamAfterPick = false
         running = false
         start()
     }
 
     fun backToCamera() { running = false; startCamera() }
 
-    // Mở trình chọn video: tạm dừng camera cho máy nhẹ (trình chọn file không bị giật); Huỷ thì mở lại
-    @Volatile private var resumeCamAfterPick = false
-    fun pauseForPick() {
-        resumeCamAfterPick = running && useCamera
-        if (resumeCamAfterPick) stop()
-    }
-    fun cancelPick() {
-        if (resumeCamAfterPick) { resumeCamAfterPick = false; startCamera() }
-    }
-
     // Đổi nguồn camera; đang chạy camera thì mở lại bằng nguồn mới
     fun selectCamKind(k: CamKind) {
         if (k == camKind) return
         camKind = k
         savePrefs()
+        switchedAt = SystemClock.elapsedRealtime()
         if (running && useCamera) { running = false; startCamera() }
     }
+    @Volatile private var switchedAt = 0L          // lúc bấm đổi nguồn, để ghi vào nhật ký mất bao lâu mới có hình
 
     // Camera là chế độ mặc định: còn "muốn camera" thì tự mở lại khi lỗi / treo / quay lại từ nền
     @Volatile private var wantCamera = false
         set(v) { field = v; wanted = v }
-    private var retryDelayMs = 1500L
+    private var retryDelayMs = RETRY_MS
     private val mainH = Handler(Looper.getMainLooper())
     val cameraRequested get() = wantCamera
 
@@ -813,7 +802,6 @@ class Runner(private val ctx: Context) {
                 // Ảnh gốc (chưa vẽ HUD) cho ảnh cảnh báo và ảnh huấn luyện
                 clips.feed(job.bmp, nowPre)
                 // Thu ảnh huấn luyện tạm ngừng khi máy ấm (mức 2+) cho đỡ ghi bộ nhớ
-                if (collectData && level < 2) clips.collect(job.bmp, nowPre, maxOf(spd, r.speedKmh))
                 // HUD ghi thành Picture (danh sách lệnh vẽ), lớp phủ phát lại bằng GPU; không vẽ lên bitmap nữa
                 val pk = Picture()
                 val pc = pk.beginRecording(DW, job.bmp.height)
@@ -904,10 +892,13 @@ class Runner(private val ctx: Context) {
             val v = DriveView(if (ai != DriveView.AI_OK || near.isNaN()) -1 else near.roundToInt(), lvNow, if (lvNow > 0) say.first else "",
                 if (lvNow > 0) say.second else "", if (lvNow > 0) say.third else "", ai, signLimit(), HudRenderer.seenSign())
             if (v != view) view = v
-            if (!onAir) { onAir = true; hadLive = true }
+            if (!onAir) {
+                onAir = true; hadLive = true
+                if (switchedAt > 0L) { DashcamLog.add("đổi sang ${camKind.label}: ${SystemClock.elapsedRealtime() - switchedAt} ms thì có hình"); switchedAt = 0L }
+            }
             if (lost) lost = false
 
-            if (capFps && !live) {
+            if (!live) {
                 val now = System.nanoTime()
                 if (shown == 0) { wall0 = now; pts0 = job.ptsUs }
                 var due = wall0 + (job.ptsUs - pts0) * 1000L
@@ -1025,7 +1016,7 @@ class Runner(private val ctx: Context) {
 
     fun start() { useCamera = false; wantCamera = false; launch() }
     // Giữ dịch vụ nền camera suốt lúc chạy: tắt màn hình / chuyển app khác (Android Auto) camera vẫn chạy
-    fun startCamera() { useCamera = true; videoOn = false; hadLive = false; wantCamera = true; HudFgService.startIfVisible(ctx); if (!running) status = "Đang mở camera..."; launch() }
+    fun startCamera() { retryDelayMs = RETRY_MS; useCamera = true; videoOn = false; hadLive = false; wantCamera = true; HudFgService.startIfVisible(ctx); if (!running) status = "Đang mở camera..."; launch() }
 
     private fun openSource(live: Boolean, uri: Uri?, run: Run): FrameSource {
         if (!live) return VideoDecoder(ctx, uri!!)
@@ -1033,7 +1024,12 @@ class Runner(private val ctx: Context) {
             CamKind.PHONE -> CameraSource(ctx) { run.alive }.also { if (gpuPreview) it.previewTexture = previewTexture }
             // Camera USB: đọc thẳng chuẩn UVC (webcam, module camera USB), không được mới thử Camera2 camera ngoài
             CamKind.USB -> UsbCamSource(ctx) { run.alive }.also { if (gpuPreview) it.previewTexture = previewTexture }
-            CamKind.WIFI -> { DashcamWifi.ensure(ctx, streamUrl.trim()); NetStreamSource(ctx, streamUrl.trim()) { run.alive } }
+            CamKind.WIFI -> {
+                status = "Đang chờ Wi-Fi của camera..."
+                DashcamWifi.waitNear(ctx, streamUrl.trim(), WIFI_WAIT_MS) { run.alive }
+                status = "Đang mở camera ${camKind.label}..."
+                NetStreamSource(ctx, streamUrl.trim()) { run.alive }
+            }
         }
     }
 
@@ -1055,6 +1051,8 @@ class Runner(private val ctx: Context) {
             var inferT: Thread? = null
             var bp: BeepPlayer? = null
             try {
+                // Nối Wi‑Fi cam ngay trong lúc nguồn cũ đang tắt và model đang nạp
+                val wifi = if (live && camKind == CamKind.WIFI) Thread { DashcamWifi.ensure(ctx, streamUrl.trim()) }.also { it.start() } else null
                 // Chờ lần chạy trước thả camera / NPU hẳn rồi mới bắt đầu
                 if (prev != null && prev.isAlive) {
                     status = "Đang dừng nguồn cũ..."
@@ -1113,12 +1111,13 @@ class Runner(private val ctx: Context) {
                 val det = detector
                 if (!run.alive) return@Thread
                 if (live) status = "Đang mở camera ${camKind.label}..."
+                while (run.alive && wifi?.isAlive == true) wifi.join(100)
                 val d = openSource(live, uri, run)
                 dec = d
                 curSrc = d
                 d.open()
                 if (d is CameraSource && d.hfovDeg > 0f) hfov = d.hfovDeg.coerceIn(20f, 140f)
-                if (d is NetStreamSource) hfov = prefs.getFloat("hfovWifi", if (d.is70mai) Cam70.HFOV else hfov)
+                if (d is NetStreamSource) hfov = if (d.is70mai) Cam70.HFOV else hfov
 
                 val frameQ = ArrayBlockingQueue<FrameJob>(2)
                 val inferQ = ArrayBlockingQueue<InferJob>(2)
@@ -1148,7 +1147,7 @@ class Runner(private val ctx: Context) {
                     // Tự mở lại camera (chờ lâu dần nếu lỗi liên tục)
                     if (live && wantCamera) {
                         val ranMs = SystemClock.elapsedRealtime() - startedAt
-                        retryDelayMs = if (ranMs > 10_000L) 1500L else (retryDelayMs * 2).coerceAtMost(10_000L)
+                        retryDelayMs = if (ranMs > 10_000L) RETRY_MS else (retryDelayMs * 2).coerceAtMost(if (camKind == CamKind.WIFI) 3_000L else 10_000L)
                         val dl = retryDelayMs
                         status = "$status | mở lại camera sau ${(dl + 999) / 1000} s"
                         mainH.postDelayed({ if (wantCamera && !running) launch() }, dl)
@@ -1158,20 +1157,19 @@ class Runner(private val ctx: Context) {
         }.also { it.start() }
     }
 
-    // Chép nhật ký + ảnh vào Download/LANE (luồng riêng: ảnh huấn luyện có thể nhiều)
-    fun saveAllToDownloads() {
-        status = "Đang lưu vào Download/LANE..."
-        android.widget.Toast.makeText(ctx, status, android.widget.Toast.LENGTH_SHORT).show()
-        Thread {
-            val msg = DownloadExport.saveAll(ctx)
-            status = msg
-            Handler(Looper.getMainLooper()).post { android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show() }
-        }.start()
-    }
 }
 
 // Giữ Runner sống qua lần xoay màn hình (Activity bị tạo lại, video vẫn đang chạy)
 internal object RunnerHolder {
     private var runner: Runner? = null
     fun get(ctx: Context): Runner = runner ?: Runner(ctx).also { runner = it }
+}
+
+// Các mục đã bỏ khỏi Cài đặt (2.0.22): xoá giá trị cũ một lần để máy đang dùng cũng chạy theo mức mặc định,
+// không bị kẹt ở một nút không còn thấy nữa. Số đã căn (chân trời, capo, chiều cao camera) giữ nguyên.
+internal fun tidyPrefs(p: SharedPreferences) {
+    if (p.getInt("tidy", 0) >= 1) return
+    val e = p.edit().putInt("tidy", 1)
+    for (k in listOf("autoCal", "hoodAuto", "cooler", "ecoMode", "commaOn", "commaSmall", "coolTarget", "beepVolume", "reflect", "dimStill", "alertLog", "collect", "hfovWifi")) e.remove(k)
+    e.apply()
 }

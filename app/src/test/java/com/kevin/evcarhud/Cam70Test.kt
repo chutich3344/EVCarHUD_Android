@@ -120,6 +120,17 @@ class Cam70Test {
         } finally { s.release() }
     }
 
+    // Đổi sang cam 70mai: nhận ra ngay, không dò từng cổng và không mở thử
+    @Test fun quickFindSkipsTheLongScan() {
+        val app = RuntimeEnvironment.getApplication()
+        val t0 = System.currentTimeMillis()
+        val url = DashcamProbe.quick70(app, null, listOf("127.0.0.1"), cam.rtsp.localPort)
+        val ms = System.currentTimeMillis() - t0
+        assertEquals("rtsp://127.0.0.1:${cam.rtsp.localPort}/livestream/12", url)
+        assertEquals(listOf("DESCRIBE"), cam.seen.toList())
+        assertTrue("$ms ms", ms < 1500)
+    }
+
     // 0.1.237: 561 px ở khung ngang 1280
     @Test fun fovMatchesTheOldApp() {
         assertEquals(561.0, 640 / kotlin.math.tan(Math.toRadians(Cam70.HFOV / 2.0)), 2.0)

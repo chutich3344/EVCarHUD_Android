@@ -38,7 +38,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -68,18 +67,13 @@ internal interface LaneHost {
     val lanBlocked: Boolean get() = false     // Android chưa cho LANE vào mạng nội bộ (camera Wi-Fi, box)
     fun fixLan() {}
     fun startCamera()                        // mở nguồn đang chọn, hỏi quyền nếu thiếu
-    fun pickVideo()
     fun wifiNear(): List<String>
     fun wifiJoin(ssid: String, pass: String, done: (Boolean) -> Unit)
     fun wifiProbe(say: (String) -> Unit, done: (String?) -> Unit)
     fun wifiCancel()
-    fun copyCamLog()
-    fun shareThermal(): Boolean
+    fun camReady(): Boolean                  // đã biết cam nào: đổi nguồn là mở luôn, khỏi hỏi lại
+    fun sendLog()                            // gom nhật ký vào một tệp rồi mở Google Drive
     fun measured(): Float                    // khoảng cách LANE đang đo tới xe trước, NaN nếu không thấy
-    fun events(): List<EventView>            // các hàm dưới đọc đĩa, gọi ngoài luồng giao diện
-    fun thumb(e: EventView): ImageBitmap?
-    fun shots(e: EventView): List<ImageBitmap>
-    fun mark(e: EventView, ok: Boolean?)
 }
 
 private class Sheet(val body: @Composable ColumnScope.() -> Unit)
@@ -87,43 +81,40 @@ private class Sheet(val body: @Composable ColumnScope.() -> Unit)
 private const val ZOOM_MAX = 1.25f   // hình 16:9 phóng nhẹ cho kín màn dài; hình 4:3 thì vẫn chừa viền, không cắt mất đường
 
 @Composable
-internal fun LaneApp(r: Runner, host: LaneHost, font: FontFamily, video: String?, onVideo: (Boolean) -> Unit,
+internal fun LaneApp(r: Runner, host: LaneHost, font: FontFamily,
                      cutLeft: Dp = 0.dp, cutRight: Dp = 0.dp, splash: Boolean = true, start: String? = null,
                      back: @Composable (Boolean, () -> Unit) -> Unit = { _, _ -> }, camera: @Composable (Modifier) -> Unit) {
     var page by remember { mutableStateOf(start ?: if (host.helloDone) "" else "hi") }
     var dir by remember { mutableStateOf(1) }
-    var tab by remember { mutableStateOf(0) }
     var step by remember { mutableStateOf(0) }
     var denied by remember { mutableStateOf(0) }
-    var fitFrom by remember { mutableStateOf("adv") }
-    var event by remember { mutableStateOf<EventView?>(null) }
+    var fitFrom by remember { mutableStateOf("main") }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     var toast by remember { mutableStateOf<String?>(null) }
     var boot by remember { mutableStateOf(splash) }
-    val order = listOf("", "main", "adv", "box", "review", "event")
+    val order = listOf("", "main", "box")
 
     fun nav(p: String) {
         dir = if (order.indexOf(p) < order.indexOf(page)) -1 else 1
-        if (p == "fit") fitFrom = if (page == "hi") "hi" else "adv"
+        if (p == "fit") fitFrom = if (page == "hi") "hi" else "main"
         if (p == "hi") step = 0
         sheet = null; page = p
     }
     fun say(s: String) { toast = s }
     fun close() { host.wifiCancel(); sheet = null }
     fun endHello() { host.helloDone = true; nav(""); if (!r.running) host.startCamera() }
-    fun fitDone() { if (fitFrom == "hi") { endHello(); say("Xong, LANE đã sẵn sàng") } else { tab = 0; nav("adv"); dir = -1 } }
+    fun fitDone() { if (fitFrom == "hi") { endHello(); say("Xong, LANE đã sẵn sàng") } else { nav("main"); dir = -1 } }
 
     fun source(i: Int) {
         val k = CamKind.values()[i]
-        if (k == CamKind.WIFI) sheet = Sheet { WifiSheet(r, host, ::close) { say(it); sheet = null } }
+        // Đã nối cam này rồi thì bấm một cái là mở. Đang dùng cam mà bấm lần nữa thì hiện bảng chọn cam khác.
+        if (k == CamKind.WIFI && r.camKind != k && host.camReady()) { r.selectCamKind(k); host.startCamera(); say("Đang mở camera hành trình") }
+        else if (k == CamKind.WIFI) sheet = Sheet { WifiSheet(r, host, ::close) { say(it); sheet = null } }
         else if (k != r.camKind) { r.selectCamKind(k); say(if (k == CamKind.USB) "Đang mở webcam USB" else "Đang dùng camera điện thoại") }
     }
     val go = Go(::nav, ::source, { a ->
         when (a) {
-            "run" -> if (r.running) { r.stop(); say("Đã dừng camera") } else { nav(""); host.startCamera() }
-            "video" -> host.pickVideo()
-            "camlog" -> { host.copyCamLog(); say("Đã sao chép, dán vào tin nhắn để gửi") }
-            "thermal" -> if (!host.shareThermal()) say("Chưa có file nhật ký nhiệt")
+            "log" -> { host.sendLog(); say("Đang gom nhật ký, lát nữa bấm Lưu trong Drive") }
             "real" -> sheet = Sheet { RealSheet(host.measured(), ::close) { m -> sheet = Sheet { NoteSheet(r.calibrate(m), ::close) } } }
             "about" -> sheet = Sheet { AboutSheet(host.version, ::close) }
         }
@@ -131,11 +122,10 @@ internal fun LaneApp(r: Runner, host: LaneHost, font: FontFamily, video: String?
 
     back(sheet != null || page != "") {
         when {
-            video != null -> onVideo(false)
             sheet != null -> close()
             page == "fit" -> fitDone()
-            page == "hi" -> if (step > 0) { dir = -1; step-- } else if (host.helloDone) nav("adv")
-            else -> nav(when (page) { "adv", "box" -> "main"; "review" -> "adv"; "event" -> "review"; else -> "" })
+            page == "hi" -> if (step > 0) { dir = -1; step-- } else if (host.helloDone) nav("main")
+            else -> nav(if (page == "box") "main" else "")
         }
     }
     LaunchedEffect(toast) { if (toast != null) { delay(2600); toast = null } }
@@ -163,22 +153,18 @@ internal fun LaneApp(r: Runner, host: LaneHost, font: FontFamily, video: String?
                 .clickable(remember { MutableInteractionSource() }, null) {}.padding(start = 28.dp + left, end = 28.dp + right)) {
                 key(page) {
                     when (page) {
-                        "main" -> MainPage(r, dir, go)
-                        "adv" -> AdvPage(r, tab, { tab = it }, dir, go)
+                        "main" -> MainPage(r, host.version, dir, go)
                         "box" -> BoxPage(r, dir, go)
-                        "review" -> ReviewPage(host, dir, go) { event = it; nav("event") }
-                        "event" -> event?.let { EventPage(host, it, dir, go) }
                         "hi" -> HelloPage(r, step, denied, dir, ::source,
                             { host.askPermission { ok -> if (ok) { dir = 1; step = 1 } else { denied++; say("Không có camera thì LANE không chạy được") } } },
                             { dir = 1; step++ }, { host.startCamera(); nav("fit") }, ::endHello)
                     }
                 }
             }
-            if (page == "fit") FitPage(r, (pxH - fitH) / 2 / u, fitH / u, left, right, false, ::fitDone)
+            if (page == "fit") FitPage(r, (pxH - fitH) / 2 / u, fitH / u, left, right, false, { go.act("real") }, ::fitDone)
 
-            val ask = video?.let { name -> Sheet { VideoSheet(name, onVideo) { nav("") } } }
-            (ask ?: sheet)?.let { s ->
-                key(ask?.let { "video" } ?: s) {
+            sheet?.let { s ->
+                key(s) {
                     Box(Modifier.fillMaxSize().fade(ms = 200).background(Color(0x99000000)).clickable(remember { MutableInteractionSource() }, null) {}, contentAlignment = Alignment.Center) {
                         Column(Modifier.pop(ms = 360, ease = Slip).padding(vertical = 14.dp).width(500.dp).heightIn(max = 368.dp).clip(RoundedCornerShape(26.dp)).background(Card)
                             .verticalScroll(rememberScrollState()).padding(24.dp), content = s.body)
@@ -214,11 +200,8 @@ private fun Drive(r: Runner, host: LaneHost, left: Dp, right: Dp, top: Boolean) 
         !r.running && !r.wanted -> BigNote(if (r.videoOn) "Video đã hết" else "Camera đang dừng", "LANE không cảnh báo.", button = "Chạy camera") { host.startCamera() }
         host.lanBlocked && r.camKind == CamKind.WIFI && !r.videoOn -> BigNote("Chưa được vào Wi-Fi camera", "Android cần anh cho phép LANE tìm thiết bị ở gần, thì mới lấy được hình.", Amber, "Cho phép") { host.fixLan() }
         r.onAir || r.hadLive -> BigNote("Mất hình camera", "LANE không cảnh báo. Đang tự nối lại.", Amber)
-        r.camKind == CamKind.WIFI && !r.videoOn && r.status.startsWith("Lỗi") -> {
-            var copied by remember { mutableStateOf(false) }
-            BigNote("Chưa lấy được hình camera", r.status.removePrefix("Lỗi: ").substringBefore(" | ") + " LANE đang tự thử lại.", Amber,
-                if (copied) "Đã sao chép" else "Sao chép nhật ký") { host.copyCamLog(); copied = true }
-        }
+        r.camKind == CamKind.WIFI && !r.videoOn && r.status.startsWith("Lỗi") ->
+            BigNote("Chưa lấy được hình camera", r.status.removePrefix("Lỗi: ").substringBefore(" | ") + " LANE đang tự thử lại.", Amber, "Gửi nhật ký") { host.sendLog() }
         else -> BigNote("Đang mở camera", r.status, Amber)
     }
 }
@@ -254,12 +237,6 @@ private fun Bar(p: Float) {
 
 @Composable private fun NoteSheet(text: String, close: () -> Unit) { Body(text); Buttons { Pill("Đóng", color = Blue, onClick = close) } }
 
-@Composable
-private fun VideoSheet(name: String, onVideo: (Boolean) -> Unit, home: () -> Unit) {
-    Head("Chạy video thử?"); Body(name)
-    Buttons { Pill("Huỷ") { onVideo(false) }; Pill("Chạy", color = Blue) { home(); onVideo(true) } }
-}
-
 // Hiệu chỉnh bằng khoảng cách thật: bấm từng nửa mét, khỏi gõ số lúc đang ngồi trên xe
 @Composable
 private fun RealSheet(now: Float, close: () -> Unit, ok: (Float) -> Unit) {
@@ -287,7 +264,7 @@ private fun WifiSheet(r: Runner, host: LaneHost, close: () -> Unit, done: (Strin
     var at by remember { mutableStateOf(-1) }        // -1 chưa nối, 0 Wi-Fi, 1 dò luồng, 2 mở hình, 3 xong
     var note by remember { mutableStateOf("") }
     var fail by remember { mutableStateOf("") }
-    LaunchedEffect(near == null) { if (near == null) { host.wifiNear(); delay(1300); near = host.wifiNear() } }
+    LaunchedEffect(near == null) { if (near == null) { val now = host.wifiNear(); if (now.any { DashcamWifi.looksLikeCam(it) }) near = now else { delay(1300); near = host.wifiNear() } } }
     LaunchedEffect(at) { if (at == 3) { delay(500); done("Đã có hình từ camera hành trình") } }
 
     fun probe() { at = 1; host.wifiProbe({ note = it }) { u ->
@@ -306,7 +283,7 @@ private fun WifiSheet(r: Runner, host: LaneHost, close: () -> Unit, done: (Strin
         }
         fail.isNotEmpty() -> {
             Head("Chưa nối được camera"); Body(fail)
-            Buttons { Pill("Sao chép nhật ký") { host.copyCamLog() }; Pill("Thử lại", color = Blue) { fail = ""; near = null } }
+            Buttons { Pill("Gửi nhật ký") { host.sendLog() }; Pill("Thử lại", color = Blue) { fail = ""; near = null } }
         }
         hand -> {
             Head("Nhập tay"); Field("Mật khẩu Wi-Fi của camera", pass) { pass = it }; Field("Địa chỉ luồng hình", url, KeyboardType.Uri) { url = it }

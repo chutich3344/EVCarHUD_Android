@@ -22,6 +22,8 @@ object Cam70 {
 
     fun isPath(path: String?) = enabled && path?.startsWith("/livestream/") == true
 
+    fun hostOf(url: String): String? = try { java.net.URI(url.trim()).host } catch (_: Throwable) { null }
+
     class Link(val net: Network?, val host: String, val ip: String)
 
     // Mạng cùng dải với cam và IP của máy trên mạng đó
