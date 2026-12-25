@@ -38,6 +38,8 @@ Completed:
 - Nhật ký: LogShare.kt gom tóm tắt, nhật ký cam (camlog.txt, còn cả khi app bị đóng), nhiệt, cảnh báo và ảnh vào một zip, mở thẳng Google Drive để lưu.
 - Đổi sang cam hành trình nhanh hơn: cam đã nối thì bấm một cái là mở, 70mai không dò cổng và không mở thử hai lần, nối Wi-Fi song song lúc tắt nguồn cũ,
   vào được Wi-Fi là mở ngay. Thời gian thật nằm ở dòng "đổi sang ..." trong nhật ký. CHƯA ĐO với cam thật.
+- Nối với box (EVLauncher) khi điện thoại giữ hai Wi-Fi: BoxNet.kt chọn đúng mạng của box để trả lời, gửi lỗi một lần không còn làm chết luồng nghe,
+  giữ MulticastLock để Android không lọc lời gọi của box. Nhật ký ghi thêm "box hỏi / đã nối / ngắt / sai mã". CHƯA THỬ trên xe.
 
 Pending:
 - Thử trên xe: nhiệt độ máy với comma.ai mới (nặng hơn bản cũ khi chạy CPU), màu đèn ở Việt Nam, xe máy đông. CHƯA THỬ.
