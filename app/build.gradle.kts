@@ -65,7 +65,12 @@ android {
     androidResources { noCompress += "onnx" }
 
     // Test dựng được giao diện Compose trên máy build
-    testOptions { unitTests { isIncludeAndroidResources = true } }
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all { it.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+        }
+    }
 
     packaging {
         jniLibs {

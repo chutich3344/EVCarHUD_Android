@@ -1,5 +1,6 @@
 package com.kevin.evcarhud
 
+import android.net.ConnectivityManager
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -9,6 +10,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -80,7 +82,10 @@ private class FakeCam70 {
 @Config(manifest = Config.NONE, sdk = [34])
 class Cam70Test {
     private lateinit var cam: FakeCam70
-    @Before fun up() { cam = FakeCam70(); Cam70.httpPort = cam.http.localPort; Cam70.enabled = true }
+    @Before fun up() { cam = FakeCam70(); Cam70.httpPort = cam.http.localPort; Cam70.enabled = true
+        // Mạng Wi‑Fi giả của Robolectric không mở được HTTP: bỏ đi để đi thẳng qua mạng của máy build
+        shadowOf(RuntimeEnvironment.getApplication().getSystemService(ConnectivityManager::class.java)).clearAllNetworks()
+    }
     @After fun down() { cam.close(); Cam70.httpPort = 80; Cam70.enabled = true }
     private fun source(alive: () -> Boolean = { true }) =
         NetStreamSource(RuntimeEnvironment.getApplication(), "rtsp://127.0.0.1:${cam.rtsp.localPort}/livestream/12", alive)
@@ -89,7 +94,7 @@ class Cam70Test {
         val end = System.currentTimeMillis() + 13_000   // dài hơn 6 s hết đăng ký + 5 s chờ gói
         val s = source { System.currentTimeMillis() < end }
         try {
-            s.open()
+            try { s.open() } catch (e: IllegalStateException) { throw AssertionError("${e.message}\n${DashcamLog.text()}", e) }
             assertEquals(listOf("OPTIONS", "DESCRIBE", "SETUP", "UDP", "PLAY"), cam.seen.toList())
             assertEquals("127.0.0.1", cam.registers.first())
             s.nextFrame(0, YuvFrame())               // mất hình giữa chừng thì hàm này báo lỗi
