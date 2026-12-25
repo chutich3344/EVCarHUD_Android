@@ -48,6 +48,8 @@ private const val COOLER_DEW_C = 25f       // sò lạnh: pin dưới mức này
 private const val STATUS_MS = 500L      // chu kỳ cập nhật dòng trạng thái (đỡ recomposition + log)
 private const val RESYNC_NS = 250_000_000L  // trễ quá 250 ms thì đồng bộ lại đồng hồ phát, không "tua nhanh"
 private const val STALL_MS = 5000L      // camera không ra khung nào quá 5 s -> coi là treo, tự mở lại
+private const val AI_LAG_S = 0.1f
+private const val WIFI_CAM_LAG_S = 0.15f   // cam tự mã hoá hình trước khi phát, LANE không đo được phần này
 private const val YOLO_ROI_W = 0.8f   // YOLO nhìn dải giữa khung (đường phía trước) rộng 80% chiều ngang; 1f = toàn khung
 private const val HOOD_DEFAULT = 0.10f  // mặc định che 10% đáy khung (capo khi đặt máy trên taplo); chọn 5 / 10 / 15% trong Cài đặt
 private const val SIGN_KEEP_MS = 180_000L
@@ -486,7 +488,8 @@ class Runner(private val ctx: Context) {
                             warper.warp(yuv, fSrc, cx, cy, 455f, 151.8f, input, Preprocess.STREAM)
                         }
 
-                        val yh = if (idle) minOf(yoloHz, 2f) else yoloHz
+                        // Đang có nguy cơ: YOLO nhìn 10 lần/giây trong vài giây để đo tốc độ áp sát nhanh và chắc hơn
+                        val yh = if (idle) minOf(yoloHz, 2f) else if (SystemClock.elapsedRealtime() < boostUntil && level < 3) maxOf(yoloHz, 10f) else yoloHz
                         val nowY = SystemClock.elapsedRealtime()
                         val yi: YoloInput? = if (det != null && yoloOn && yh > 0f && nowY - lastYolo >= (1000f / yh).toLong() - 25L) {
                             lastYolo = nowY
@@ -820,7 +823,10 @@ class Runner(private val ctx: Context) {
                     srcH = job.h, hoodFrac = hoodCut, roadMode = roadMode, alertFrame = frameAlert,
                     gpsState = if (live) gps.quality() else 2,
                     camState = if (r.noAi) 2 else camState,   // không model nào chạy: không được báo là đang quét
-                    perfText = perfText, perfHot = perfCpu >= 70f, labels = false)
+                    perfText = perfText, perfHot = perfCpu >= 70f,
+                    // Ảnh cũ hơn thực tế bao lâu: AI tính ~0,1 s; cam Wi-Fi thêm trễ đo được trong app và mạng, cùng phần trễ bên trong cam
+                    lagS = (AI_LAG_S + if (job.rxMs > 0L) WIFI_CAM_LAG_S + (job.lagMs + if (delayMs.isNaN()) 0f else delayMs) / 1000f else 0f).coerceAtMost(0.7f),
+                    labels = false)
                 pk.endRecording()
                 road = pk
                 pic = Picture().also { p -> p.beginRecording(DW, job.bmp.height).let { it.drawPicture(pk); HudRenderer.drawMark(it) }; p.endRecording() }
@@ -961,6 +967,7 @@ class Runner(private val ctx: Context) {
 
     private fun alertWords(level: Int): String = when (HudRenderer.riskKind) {
         "cutin" -> if (HudRenderer.cutInLeft) "Xe cắt đầu bên trái" else "Xe cắt đầu bên phải"
+        "red" -> "Đèn đỏ phía trước"
         "tail", "gap" -> if (level >= 2) "Quá gần, giảm tốc" else "Giữ khoảng cách"
         else -> if (level >= 2) "Phanh! Xe phía trước" else "Chú ý xe phía trước"
     }

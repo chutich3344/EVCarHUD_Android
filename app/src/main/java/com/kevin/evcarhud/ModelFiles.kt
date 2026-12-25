@@ -24,26 +24,26 @@ object ModelFiles {
     fun inAssets(ctx: Context, name: String): Boolean =
         try { ctx.assets.open(name).close(); true } catch (_: Throwable) { false }
 
-    fun ensure(ctx: Context, name: String): File {
+    fun ensure(ctx: Context, name: String, tries: Int = MAX_TRIES): File {
         val file = File(ctx.filesDir, name)
         if (file.exists() && file.length() > 0) return file
         if (inAssets(ctx, name)) {
             ctx.assets.open(name).use { i -> file.outputStream().use { i.copyTo(it) } }
             return file
         }
-        download(BASE + name, file, name)
+        download(BASE + name, file, name, tries)
         onProgress?.invoke("Đang chuẩn bị, lần đầu mất vài phút...")
         return file
     }
 
-    private fun download(url: String, dst: File, label: String) {
+    private fun download(url: String, dst: File, label: String, tries: Int) {
         val part = File(dst.parentFile, dst.name + ".part")
         var lastErr: Throwable? = null
-        for (attempt in 1..MAX_TRIES) {
+        for (attempt in 1..tries) {
             try {
                 var have = if (part.exists()) part.length() else 0L
                 val c = (URL(url).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 15_000
+                    connectTimeout = 10_000
                     readTimeout = 30_000
                     instanceFollowRedirects = true
                     if (have > 0) setRequestProperty("Range", "bytes=$have-")

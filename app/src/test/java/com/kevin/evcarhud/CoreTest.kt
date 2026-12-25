@@ -89,11 +89,100 @@ class CoreTest {
     }
 
     @Test fun motorbikeCuttingIn() {
-        val v = -f * 2f / 6f      // chạy ngang 2 m/s vào làn mình, từ bên phải
-        val lv = frame(listOf(car(6f, off = 1.7f, cls = 3, width = 0.75f, vx = v)), 30f)
-        assertEquals(2, lv)
+        var worst = 0; var off = 2.6f          // xe máy cách 6 m, từ bên phải lấn vào làn mình 2 m/s
+        repeat(7) { worst = maxOf(worst, frame(listOf(car(6f, off = off, cls = 3, width = 0.75f)), 30f)); off -= 0.2f }
+        assertEquals(2, worst)
         assertEquals("cutin", HudRenderer.riskKind)
         assertFalse(HudRenderer.cutInLeft)
+    }
+
+    // Xe đỗ sát đường, xe máy chạy song song: tới gần thì hộp trôi dần ra ngoài ảnh, không phải cắt đầu
+    @Test fun parkedCarAndSideBikeStayQuiet() {
+        var d = 40f
+        repeat(34) { assertEquals(0, frame(listOf(car(d, off = 2.6f)), 40f)); d -= 1.1f }
+        HudRenderer.resetRisk()
+        repeat(20) { assertEquals(0, frame(listOf(car(7f, off = 1.9f, cls = 3, width = 0.75f)), 30f)) }
+    }
+
+    // Người băng qua đường, tới giữa đường đúng lúc xe mình tới
+    @Test fun pedestrianCrossingWarnsBeforeEnteringPath() {
+        var d = 30f; var off = 5f; var level = 0; var at = 99f
+        repeat(24) {
+            level = frame(listOf(car(d, off = off, cls = 0, width = 0.5f)), 36f)
+            if (level == 2 && at == 99f) at = off
+            d -= 1f; off -= 0.17f
+        }
+        assertTrue("báo khi người còn cách $at m", at in 1f..4.5f)
+    }
+
+    // Camera 60 hình/giây: bản cũ chỉ nhớ 16 khung cuối nên không bao giờ tính được tốc độ áp sát
+    @Test fun closingIsSeenAt60Fps() {
+        var worst = 0; var d = 45f; var dets = listOf(car(d))
+        repeat(150) { i ->
+            d -= 14f / 60f
+            if (i % 9 == 0) dets = listOf(car(d))
+            pts += 16_667L
+            worst = maxOf(worst, HudRenderer.draw(Canvas(bmp), HudRenderer.straightOut(), cam, 1280, dets, pts, warnSpeedKmh = 50f, srcH = 720))
+        }
+        assertEquals(2, worst)
+        assertEquals("ttc", HudRenderer.riskKind)
+    }
+
+    // Áp sát càng nhanh càng phải báo sớm
+    @Test fun fasterClosingWarnsEarlier() {
+        fun warnAt(v: Float): Float {
+            HudRenderer.resetRisk(); var d = 55f
+            while (d > 3f) { if (frame(listOf(car(d)), v * 3.6f) == 2) return (d - 1.5f) / v; d -= v * 0.1f }
+            return 0f
+        }
+        val slow = warnAt(5f); val fast = warnAt(18f)
+        assertTrue("$slow", slow in 1.6f..2.2f)
+        assertTrue("$fast", fast in 2.4f..3.4f)
+    }
+
+    @Test fun commaGuessingAloneDoesNotWarn() {
+        for (d in listOf(60f, 40f, 18f, 33f, 12f, 25f, 9f, 40f, 22f, 7f, 30f, 14f)) assertEquals(0, frame(emptyList(), 40f, out = lead(d)))
+    }
+
+    private fun lamp(d: Float, light: Int) = Detection(9, 0.6f, 640f - f * 0.2f / d, 360f - f * 3.4f / d, 640f + f * 0.2f / d, 360f - f * 2.5f / d, 5, light = light)
+
+    @Test fun redLightAheadIsMentionedOnlyWhenNotSlowing() {
+        var d = 60f; var kind = ""
+        while (d > 12f) { if (frame(listOf(lamp(d, 1)), 50f) == 1) kind = HudRenderer.riskKind; d -= 1.4f }
+        assertEquals("red", kind)
+        assertEquals(91, HudRenderer.seenSign())
+        HudRenderer.resetRisk(); d = 60f
+        while (d > 12f) { assertEquals(0, frame(listOf(lamp(d, 3)), 50f)); d -= 1.4f }       // đèn xanh
+        HudRenderer.resetRisk(); d = 75f; var v = 14f
+        while (v > 1f) { assertEquals(0, frame(listOf(lamp(d, 1)), v * 3.6f)); d -= v * 0.1f; v -= 0.2f }     // đang phanh chờ đèn
+    }
+
+    @Test fun lightColorIsReadFromThePicture() {
+        val w = 64; val h = 64
+        fun shot(row: Int, r: Float, g: Float, b: Float, all: Boolean = false): Int {
+            val a = FloatArray(3 * w * h) { 0.12f }
+            for (y in 0 until 24) for (x in 0 until 9) if (all || (y / 8 == row && x in 3..5 && y % 8 in 2..5)) {
+                val i = (y + 10) * w + x + 20; a[i] = r; a[w * h + i] = g; a[2 * w * h + i] = b
+            }
+            return lightColor(java.nio.FloatBuffer.wrap(a), w, h, 20f, 10f, 29f, 34f)
+        }
+        assertEquals(1, shot(0, 0.95f, 0.2f, 0.2f))
+        assertEquals(2, shot(1, 0.95f, 0.75f, 0.1f))
+        assertEquals(3, shot(2, 0.2f, 0.9f, 0.7f))
+        assertEquals(0, shot(0, 0.12f, 0.12f, 0.12f))                  // đèn tắt / quay lưng
+        assertEquals(0, shot(0, 0.95f, 0.8f, 0.1f, all = true))       // biển vàng
+    }
+
+    @Test fun trackerFollowsSmallLightAndKeepsCarName() {
+        val t = DetTracker(); var last: List<Detection> = emptyList()
+        repeat(4) { last = t.update(listOf(Detection(9, 0.6f, 600f + it * 9f, 200f, 606f + it * 9f, 216f, light = 1)), it * 200_000L) }
+        assertEquals(1, last.size); assertEquals(1, last[0].light)
+        val c = DetTracker(); var id = -1
+        listOf(2, 2, 7, 2, 7, 2).forEachIndexed { i, cls ->
+            val d = c.update(listOf(Detection(cls, 0.8f, 500f, 300f, 600f, 380f)), i * 200_000L).single()
+            if (id < 0) id = d.id
+            assertEquals(id, d.id); assertEquals(2, d.cls)
+        }
     }
 
     @Test fun highwayUsesLegalGap() {

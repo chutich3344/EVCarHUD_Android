@@ -12,6 +12,9 @@ class DetTracker {
         var misses = 0
         var vx = 0f
         var vy = 0f
+        var cut = false
+        var odd = 0
+        var light = 0
     }
 
     private val tracks = ArrayList<Track>()
@@ -33,10 +36,14 @@ class DetTracker {
         for (t in tracks.sortedByDescending { it.hits }) {
             var bi = -1
             var bv = MATCH_IOU
+            // Vật băng ngang nhanh: hai lần quét liền nhau hộp có khi không chồng lên nhau, nên so cả vị trí đoán trước
+            val ahead = if (t.hits > 1) ((tUs - t.tUs) / 1e6f).coerceIn(0f, 0.6f) else 0f
+            val sx = t.vx * ahead; val sy = t.vy * ahead
             for (i in dets.indices) {
-                if (used[i] || dets[i].cls != t.cls) continue
+                if (used[i] || group(dets[i].cls) != group(t.cls)) continue
                 val d = dets[i]
-                val v = iou(t.x1, t.y1, t.x2, t.y2, d.x1, d.y1, d.x2, d.y2)
+                val v = maxOf(iou(t.x1, t.y1, t.x2, t.y2, d.x1, d.y1, d.x2, d.y2),
+                    iou(t.x1 + sx, t.y1 + sy, t.x2 + sx, t.y2 + sy, d.x1, d.y1, d.x2, d.y2), near(t, d))
                 if (v > bv) { bv = v; bi = i }
             }
             if (bi >= 0) {
@@ -56,6 +63,9 @@ class DetTracker {
                 t.x2 += ALPHA * (d.x2 - t.x2)
                 t.y2 += ALPHA * (d.y2 - t.y2)
                 t.score = d.score
+                t.cut = d.cut; t.light = d.light
+                // Tên loại chỉ đổi khi thấy khác 3 lần liền: đổi qua lại làm bề ngang chuẩn, rồi khoảng cách, nhảy theo
+                if (d.cls == t.cls) t.odd = 0 else if (++t.odd >= 3) { t.cls = d.cls; t.odd = 0 }
                 t.hits++
                 t.misses = 0
             } else {
@@ -66,7 +76,7 @@ class DetTracker {
         for (i in dets.indices) {
             if (!used[i]) {
                 val d = dets[i]
-                tracks.add(Track(nextId++, d.cls, d.score, d.x1, d.y1, d.x2, d.y2, tUs))
+                tracks.add(Track(nextId++, d.cls, d.score, d.x1, d.y1, d.x2, d.y2, tUs).also { it.cut = d.cut; it.light = d.light })
             }
         }
         return tracks
@@ -75,8 +85,19 @@ class DetTracker {
                 if (it.cls == 9 || it.cls == 11 || isSpeedSign(it.cls)) it.hits >= SIGN_HITS
                 else it.hits >= 2 || it.score >= STRONG
             }
-            .map { Detection(it.cls, it.score, it.x1, it.y1, it.x2, it.y2, it.id, it.vx, it.vy) }
+            .map { Detection(it.cls, it.score, it.x1, it.y1, it.x2, it.y2, it.id, it.vx, it.vy, it.misses == 0, it.cut, it.light) }
     }
+
+    // Đèn, biển ở xa chỉ rộng vài pixel nên giữa hai lần quét hộp thường không còn chồng nhau: ghép theo khoảng cách tâm
+    private fun near(t: Track, d: Detection): Float {
+        if (d.cls != 9 && d.cls != 11 && !isSpeedSign(d.cls)) return 0f
+        val h = max(t.y2 - t.y1, d.y2 - d.y1)
+        val off = max(kotlin.math.abs((t.x1 + t.x2 - d.x1 - d.x2) / 2f), kotlin.math.abs((t.y1 + t.y2 - d.y1 - d.y2) / 2f))
+        return if (off < h) 0.31f + 0.5f * (1f - off / h) else 0f
+    }
+
+    // Xe con / buýt / tải hay bị nhận lẫn nhau giữa hai lần quét: vẫn là một xe
+    private fun group(c: Int) = when (c) { 5, 7 -> 2; 1 -> 3; else -> c }
 
     companion object {
         const val MATCH_IOU = 0.3f   // ngưỡng ghép hộp mới với hộp đang theo dõi

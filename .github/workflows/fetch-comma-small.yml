@@ -1,5 +1,5 @@
-# comma.ai bản thường của openpilot (driving_supercombo.onnx, ~61MB, giấy phép MIT) thay bản lớn 756MB cho máy mát hơn.
-# Cùng đầu vào với bản lớn; đầu ra xếp khác thứ tự, Engine.kt đổi về thứ tự bản lớn. Đặt vào Release "models" (app tự tải).
+# comma.ai bản thường của openpilot (driving_supercombo.onnx, ~70MB, giấy phép MIT) thay bản lớn 756MB cho máy mát hơn.
+# Cùng đầu vào với bản lớn; đầu ra bản 14/12/2026 xếp cùng thứ tự. Đặt vào Release "models" (app tự tải).
 name: Fetch comma small model
 
 on:
@@ -15,11 +15,12 @@ jobs:
       - name: Tải và đưa lên Release "models"
         env:
           GH_TOKEN: ${{ github.token }}
-          OP_COMMIT: 8ba9f4baee799aa3f488079c498429bc3b30bb1f
-          SHA: 65a08adc31d5c456219687d99b7bf5e44d61dae2d49ea67850e76105c7248cce
+          OP_COMMIT: 64dce15d2592b306701995c1ab32ed09e2802be0
+          SHA: 586696c9557db8523c1bf47d21e6dcb6bfd7a6076eab39e550dbaa21cf80840c
+          NAME: driving_supercombo_2026_12.onnx     # tên mới: APK cũ vẫn dùng driving_supercombo.onnx, không ghi đè
         run: |
-          curl -fsSL -o driving_supercombo.onnx \
+          curl -fsSL -o "$NAME" \
             "https://media.githubusercontent.com/media/commaai/openpilot/$OP_COMMIT/openpilot/selfdrive/modeld/models/driving_supercombo.onnx"
-          echo "$SHA  driving_supercombo.onnx" | sha256sum -c
-          ls -lh driving_supercombo.onnx
-          gh release upload models driving_supercombo.onnx --repo "$GITHUB_REPOSITORY" --clobber
+          echo "$SHA  $NAME" | sha256sum -c
+          ls -lh "$NAME"
+          gh release upload models "$NAME" --repo "$GITHUB_REPOSITORY" --clobber
