@@ -1,6 +1,9 @@
 package com.kevin.evcarhud
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -30,6 +33,9 @@ class LaneUiTest {
 
     private class Host(first: Boolean) : LaneHost {
         var starts = 0
+        var blocked by mutableStateOf(false)
+        override val lanBlocked get() = blocked
+        override fun fixLan() { blocked = false }
         override val version = "test"
         override var helloDone = !first
         override val camPass = "12345678"
@@ -56,6 +62,17 @@ class LaneUiTest {
         val r = Runner(ctx); val h = Host(first)
         ui.setContent { LaneApp(r, h, FontFamily.Default, null, {}, splash = false) { m -> Box(m) } }
         return r to h
+    }
+
+    @Test fun blockedLocalNetworkIsExplained() {
+        val (r, h) = open()
+        r.camKind = CamKind.WIFI; h.blocked = true; r.running = true
+        ui.waitForIdle()
+        ui.onNodeWithText("Chưa được vào Wi-Fi camera").assertIsDisplayed()
+        ui.onNodeWithText("Cho phép").performClick()
+        ui.waitForIdle()
+        assertFalse(h.blocked)
+        ui.onNodeWithText("Đang mở camera").assertIsDisplayed()
     }
 
     @Test fun settingsChangeTheRealValues() {

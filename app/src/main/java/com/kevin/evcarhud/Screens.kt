@@ -230,7 +230,7 @@ internal fun BoxPage(r: Runner, dir: Int, go: Go) = Page("Ghép với box", { go
     val b = r.box
     Row(Modifier.weight(1f).padding(bottom = 20.dp).page(dir, 1), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(36.dp)) {
         Column(Modifier.weight(1f)) {
-            T("Nhập mã này trong ô LANE trên EVLauncher, chỉ một lần. Box và điện thoại phải chung một Wi-Fi.", 18, color = Soft)
+            T("Nhập mã này trong ô LANE trên EVLauncher, chỉ một lần. Box dùng chung Wi-Fi với điện thoại, hoặc bắt điểm phát của điện thoại.", 18, color = Soft)
             Row(Modifier.padding(top = 8.dp, bottom = 14.dp).semantics { contentDescription = "Mã ghép ${b.code}" }, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 b.code.forEachIndexed { i, c ->
                     Box(Modifier.padding(start = if (i == 3) 12.dp else 0.dp).pop(b.code, 400, i * 50).size(54.dp, 76.dp).clip(RoundedCornerShape(14.dp))
