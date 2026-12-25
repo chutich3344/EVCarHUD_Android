@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -104,6 +105,7 @@ internal fun MainPage(r: Runner, version: String, dir: Int, go: Go) = Page("Cài
     }
     link(4, "Căn camera", "Tự căn, kéo vạch, chỉnh số mét") { go.nav("fit") }
     link(5, "Gửi nhật ký", "Gom hết vào một tệp, đưa lên Google Drive") { go.act("log") }
+    Spacer(Modifier.height(10.dp))
 }
 
 /* ---------- Ghép với box ---------- */
