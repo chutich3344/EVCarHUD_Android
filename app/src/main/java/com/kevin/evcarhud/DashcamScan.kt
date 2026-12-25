@@ -130,13 +130,16 @@ object DashcamWifi {
     }
 
     // Gọi từ luồng nền khi mở nguồn Wi‑Fi: chưa nối mà đã lưu tên Wi‑Fi cam thì tự nối lại, chờ tối đa 20 s
-    fun ensure(ctx: Context) {
+    fun ensure(ctx: Context, url: String) {
         if (network != null) return
         val p = ctx.getSharedPreferences("evcarhud", Context.MODE_PRIVATE)
         val ssid = p.getString("camSsid", null) ?: return
         // Máy đã tự nối Wi‑Fi cam trong Cài đặt Android thì dùng luôn: xin thêm mạng riêng sẽ chiếm suất
         // "Wi‑Fi phụ" mà Android Auto không dây đang dùng, làm rớt Android Auto
         if (systemSsid(ctx) == ssid) { DashcamLog.add("tự nối lại: máy đã nối '$ssid' trong Cài đặt"); return }
+        // Không đọc được tên Wi‑Fi (Vị trí đang tắt) nhưng máy đã ở cùng dải IP với cam: xin mạng riêng lúc này sẽ làm rớt chính Wi‑Fi đó
+        val host = try { java.net.URI(url).host } catch (_: Throwable) { null }
+        if (host != null && systemSsid(ctx) == null && wifiIps(ctx).any { sameNet(it, host) }) { DashcamLog.add("máy đang cùng mạng với $host, dùng luôn"); return }
         DashcamLog.add("tự nối lại Wi‑Fi cam '$ssid'")
         val pass = p.getString("camPass", DEFAULT_PASS) ?: DEFAULT_PASS
         val latch = CountDownLatch(1)
@@ -175,6 +178,28 @@ object DashcamWifi {
             DashcamLog.add("mạng thử tới $host: " + r.joinToString(" > ") { DashcamLog.describe(cm, it) })
         } catch (_: Throwable) {}
         return r
+    }
+
+    fun sameNet(ip: String, host: String) = ip.substringBeforeLast('.') == host.substringBeforeLast('.')
+
+    // Địa chỉ của máy trên các Wi‑Fi đang nối
+    fun wifiIps(ctx: Context): List<String> = try {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        @Suppress("DEPRECATION")
+        cm.allNetworks.filter { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true }
+            .flatMap { n -> cm.getLinkProperties(n)?.linkAddresses?.mapNotNull { (it.address as? Inet4Address)?.hostAddress } ?: emptyList() }
+    } catch (_: Throwable) { emptyList() }
+
+    // Vì sao không tới được cam, nói bằng câu người lái làm theo được. [errors] là lỗi của từng mạng đã thử.
+    fun whyUnreachable(host: String, ips: List<String>, errors: List<Throwable>): String {
+        val text = errors.joinToString(" ") { "${it.message} ${it.cause?.message}" }
+        return when {
+            ips.isEmpty() -> "Điện thoại chưa vào Wi-Fi của camera."
+            ips.none { sameNet(it, host) } -> "Wi-Fi đang nối (${ips.first()}) không phải của camera $host. Chọn lại Wi-Fi camera, hoặc vào Cài đặt để dò lại."
+            "EPERM" in text || "EACCES" in text -> "Android đang chặn LANE dùng Wi-Fi. Vào thông tin ứng dụng LANE, cho phép dùng Wi-Fi và mạng."
+            "ECONNREFUSED" in text -> "Camera có trả lời nhưng chưa mở hình. Tắt hẳn app 70mai rồi chờ vài giây."
+            else -> "Đã vào Wi-Fi camera nhưng camera $host không trả lời. Tắt VPN và app 70mai, hoặc tắt mở lại Wi-Fi của camera."
+        }
     }
 
     fun current(ctx: Context): Network? = network ?: try {

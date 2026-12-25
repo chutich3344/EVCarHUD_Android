@@ -212,6 +212,11 @@ private fun Drive(r: Runner, host: LaneHost, left: Dp, right: Dp, top: Boolean) 
         !r.running && !r.wanted -> BigNote(if (r.videoOn) "Video đã hết" else "Camera đang dừng", "LANE không cảnh báo.", button = "Chạy camera") { host.startCamera() }
         host.lanBlocked && r.camKind == CamKind.WIFI && !r.videoOn -> BigNote("Chưa được vào Wi-Fi camera", "Android cần anh cho phép LANE tìm thiết bị ở gần, thì mới lấy được hình.", Amber, "Cho phép") { host.fixLan() }
         r.onAir || r.hadLive -> BigNote("Mất hình camera", "LANE không cảnh báo. Đang tự nối lại.", Amber)
+        r.camKind == CamKind.WIFI && !r.videoOn && r.status.startsWith("Lỗi") -> {
+            var copied by remember { mutableStateOf(false) }
+            BigNote("Chưa lấy được hình camera", r.status.removePrefix("Lỗi: ").substringBefore(" | ") + " LANE đang tự thử lại.", Amber,
+                if (copied) "Đã sao chép" else "Sao chép nhật ký") { host.copyCamLog(); copied = true }
+        }
         else -> BigNote("Đang mở camera", r.status, Amber)
     }
 }

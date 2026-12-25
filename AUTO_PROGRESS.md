@@ -20,7 +20,8 @@ Completed:
   Nâng cao, ghép box, xem lại, lần đầu mở app), FitPage.kt (kéo vạch, Tự căn), LaneApp.kt (điều hướng, hộp thoại), AndroidHost.kt (phần Android).
   Lớp vẽ của comma.ai giữ như cũ. Ảnh gửi sang box và ảnh xem lại cảnh báo vẫn vẽ đủ chữ như cũ (HudRenderer.drawLabels). Có LaneUiTest.
 - Số khoảng cách: xe chỉ comma.ai thấy phải đo ổn định 0,7 s và dưới 100 m mới hiện; YOLOX thấy thì hiện ngay. Luật cảnh báo không đổi.
-- Android 17 (targetSdk 37): khai và xin quyền ACCESS_LOCAL_NETWORK; thiếu thì cam Wi-Fi hết giờ và box không nối vào được. Chưa có quyền thì màn lái nói rõ, có nút Cho phép.
+- Android 17: hạ targetSdk về 36 để Android tự cho vào mạng nội bộ (cam Wi-Fi, box), khỏi phải xin ACCESS_LOCAL_NETWORK. Phần xin quyền vẫn giữ cho lúc lên 37. CHƯA THỬ trên máy.
+- Không tới được cam thì màn lái nói rõ vì sao (chưa vào Wi-Fi, sai Wi-Fi, bị chặn, app 70mai đang giữ cam, cam không trả lời), có nút sao chép nhật ký.
 - Cảnh báo va chạm làm lại theo kết quả giả lập (tools/gia-lap): Motion.kt đo tốc độ áp sát theo thời gian cho từng vật nên đúng ở mọi số hình/giây
   (bản cũ ở 60 hình/giây gần như không báo); áp sát nhanh thì báo đỏ sớm hơn; tính từ mũi xe; bù trễ hình; mình đang phanh đủ thì chỉ nhắc vàng;
   nhận người và xe băng ngang; xe đỗ, xe chạy song song, xe dài mình đang vượt không còn bị coi là cắt đầu; comma.ai đoán bừa thì không báo.

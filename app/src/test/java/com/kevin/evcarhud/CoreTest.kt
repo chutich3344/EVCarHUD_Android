@@ -204,6 +204,16 @@ class CoreTest {
         assertEquals(1, HudRenderer.leadLevel)
     }
 
+    @Test fun cameraFailureReasonMatchesTheNetwork() {
+        val cam = "192.168.0.1"
+        fun why(ips: List<String>, vararg m: String) = DashcamWifi.whyUnreachable(cam, ips, m.map { java.io.IOException(it) })
+        assertTrue(why(emptyList(), "timeout").contains("chưa vào Wi-Fi"))
+        assertTrue(why(listOf("192.168.1.20"), "timeout").contains("không phải của camera"))
+        assertTrue(why(listOf("192.168.0.20"), "connect failed: EPERM (Operation not permitted)").contains("chặn"))
+        assertTrue(why(listOf("192.168.0.20"), "failed: ECONNREFUSED (Connection refused)").contains("chưa mở hình"))
+        assertTrue(why(listOf("192.168.0.20"), "timeout").contains("không trả lời"))
+    }
+
     @Test fun trackerNeedsTwoHitsForWeakBoxAndKeepsId() {
         val t = DetTracker()
         fun weak(x: Float) = listOf(Detection(2, 0.42f, x, 100f, x + 100f, 180f))

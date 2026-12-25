@@ -47,7 +47,8 @@ class LaneUiTest {
         override fun wifiJoin(ssid: String, pass: String, done: (Boolean) -> Unit) = done(false)
         override fun wifiProbe(say: (String) -> Unit, done: (String?) -> Unit) = done(null)
         override fun wifiCancel() {}
-        override fun copyCamLog() {}
+        var copies = 0
+        override fun copyCamLog() { copies++ }
         override fun shareThermal() = false
         override fun measured() = 5f
         override fun events() = listOf(EventView("a", "Xe cắt đầu", "Hôm nay 18:12", "", "Cách 6 m", null))
@@ -62,6 +63,17 @@ class LaneUiTest {
         val r = Runner(ctx); val h = Host(first)
         ui.setContent { LaneApp(r, h, FontFamily.Default, null, {}, splash = false) { m -> Box(m) } }
         return r to h
+    }
+
+    @Test fun cameraErrorSaysWhyAndCopiesLog() {
+        val (r, h) = open()
+        r.camKind = CamKind.WIFI; r.status = "Lỗi: Điện thoại chưa vào Wi-Fi của camera. | mở lại camera sau 2 s"; r.running = true
+        ui.waitForIdle()
+        ui.onNodeWithText("Điện thoại chưa vào Wi-Fi của camera. LANE đang tự thử lại.").assertIsDisplayed()
+        ui.onNodeWithText("Sao chép nhật ký").performClick()
+        ui.waitForIdle()
+        assertEquals(1, h.copies)
+        ui.onNodeWithText("Đã sao chép").assertIsDisplayed()
     }
 
     @Test fun blockedLocalNetworkIsExplained() {

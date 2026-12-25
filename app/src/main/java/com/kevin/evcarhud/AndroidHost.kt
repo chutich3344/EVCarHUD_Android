@@ -45,7 +45,7 @@ internal class AndroidHost(private val ctx: Context, private val r: Runner, priv
         asked = true
         val need = ArrayList<String>()
         need += Manifest.permission.CAMERA; need += Manifest.permission.ACCESS_FINE_LOCATION; need += Manifest.permission.ACCESS_COARSE_LOCATION
-        if (Build.VERSION.SDK_INT >= 37) need += LAN                                            // camera Wi-Fi, box
+        if (lanAsk) need += LAN                                            // camera Wi-Fi, box
         if (Build.VERSION.SDK_INT >= 33) need += Manifest.permission.POST_NOTIFICATIONS         // thông báo "LANE đang chạy"
         need.removeAll { granted(it) }
         if (need.isEmpty()) { onAnswer(); done(cam); return }
@@ -63,7 +63,9 @@ internal class AndroidHost(private val ctx: Context, private val r: Runner, priv
     override var lanBlocked by mutableStateOf(!lanOk())
         private set
     private var asked = false         // mỗi lần mở app hỏi gộp một lượt các quyền còn thiếu
-    private fun lanOk() = Build.VERSION.SDK_INT < 37 || granted(LAN)
+    // Chỉ app nhắm Android 17 mới phải xin; nhắm thấp hơn thì Android tự cho
+    private val lanAsk get() = Build.VERSION.SDK_INT >= 37 && ctx.applicationInfo.targetSdkVersion >= 37
+    private fun lanOk() = !lanAsk || granted(LAN)
     fun refreshLan() {
         val was = lanBlocked
         lanBlocked = !lanOk()
@@ -109,8 +111,8 @@ internal class AndroidHost(private val ctx: Context, private val r: Runner, priv
     }
     override fun wifiCancel() { job++ }
     override fun copyCamLog() {
-        val txt = "LANE nhật ký cam (Android ${android.os.Build.VERSION.SDK_INT}, ${android.os.Build.MODEL})\n" +
-            "URL: ${r.streamUrl}\nTrạng thái: ${r.status}\nQuyền mạng nội bộ: ${if (lanBlocked) "CHƯA CÓ" else "có"}\nMạng lúc này: ${DashcamLog.networks(ctx)}\n" + DashcamLog.text()
+        val txt = "LANE $version nhật ký cam (Android ${android.os.Build.VERSION.SDK_INT}, ${android.os.Build.MODEL})\n" +
+            "URL: ${r.streamUrl}\nTrạng thái: ${r.status}\nQuyền mạng nội bộ: ${if (lanBlocked) "CHƯA CÓ" else "có"} (app nhắm Android ${ctx.applicationInfo.targetSdkVersion})\nBox: ${if (!r.box.on) "tắt" else r.box.error.ifEmpty { if (r.box.connected) "đã nối" else "đang chờ" }}\nMạng lúc này: ${DashcamLog.networks(ctx)}\n" + DashcamLog.text()
         (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("LANE log", txt))
     }
     override fun shareThermal() = r.thermalLog.share(ctx)

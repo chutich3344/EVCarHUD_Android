@@ -13,7 +13,10 @@ android {
         // Tên gói riêng: cài song song với bản EVCarHUD cũ, không đè mất bản cũ
         applicationId = "com.evcarhud.lane"
         minSdk = 29
-        targetSdk = 37
+        // Giữ 36: nhắm 37 thì Android 17 chặn mạng nội bộ (camera Wi-Fi, box) tới khi người dùng cho phép
+        // (máy thử Android 17 chưa nối được cam và box). Nhắm 36 thì Android tự cho qua quyền INTERNET.
+        // Muốn lên 37 phải khai báo và xin ACCESS_LOCAL_NETWORK (AndroidHost.kt đã có sẵn phần xin).
+        targetSdk = 36
         // Mỗi lần build trên GitHub tăng số phiên bản (Play Store bắt buộc versionCode mới cho mỗi lần tải lên)
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         versionName = "2.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")

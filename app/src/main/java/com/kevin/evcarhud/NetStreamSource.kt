@@ -137,6 +137,7 @@ class NetStreamSource(
     // Thử lần lượt từng mạng có thể tới cam (máy có thể đang có nhiều Wi‑Fi: cam, Android Auto…)
     private fun connect(host: String, port: Int): Socket {
         val nets = DashcamWifi.candidates(context, host)
+        val errors = ArrayList<Throwable>()
         for (n in nets) {
             val s = Socket()
             try {
@@ -144,6 +145,7 @@ class NetStreamSource(
                 s.connect(InetSocketAddress(host, port), if (nets.size > 1) 2500 else CONNECT_MS)
             } catch (e: Throwable) {
                 DashcamLog.add("không tới được $host:$port qua $n: ${e.javaClass.simpleName} ${e.message}")
+                errors += e
                 try { s.close() } catch (_: Throwable) {}
                 continue
             }
@@ -155,7 +157,7 @@ class NetStreamSource(
             DashcamLog.add("đã kết nối $host:$port qua $n")
             return s
         }
-        throw IllegalStateException("Không kết nối được $host:$port (đã nối Wi‑Fi của camera chưa?)")
+        throw IllegalStateException(DashcamWifi.whyUnreachable(host, DashcamWifi.wifiIps(context), errors))
     }
 
     @Volatile private var boundNet: Network? = null

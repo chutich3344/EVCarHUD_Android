@@ -1031,7 +1031,7 @@ class Runner(private val ctx: Context) {
             CamKind.PHONE -> CameraSource(ctx) { run.alive }.also { if (gpuPreview) it.previewTexture = previewTexture }
             // Camera USB: đọc thẳng chuẩn UVC (webcam, module camera USB), không được mới thử Camera2 camera ngoài
             CamKind.USB -> UsbCamSource(ctx) { run.alive }.also { if (gpuPreview) it.previewTexture = previewTexture }
-            CamKind.WIFI -> { DashcamWifi.ensure(ctx); NetStreamSource(ctx, streamUrl.trim()) { run.alive } }
+            CamKind.WIFI -> { DashcamWifi.ensure(ctx, streamUrl.trim()); NetStreamSource(ctx, streamUrl.trim()) { run.alive } }
         }
     }
 
