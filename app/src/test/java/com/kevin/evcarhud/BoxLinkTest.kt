@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import java.io.DataInputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -105,5 +107,45 @@ class BoxLinkTest {
         assertTrue(runCatching { repeat(50) { next(s) } }.isFailure)
         if (link.code != old) assertEquals('N'.code, join(old).second)
         assertEquals('O'.code, join(link.code).second)
+    }
+
+    private fun ask(): String? = DatagramSocket().use { u ->
+        u.soTimeout = 700
+        u.send(DatagramPacket("LANE?".toByteArray(), 5, InetAddress.getLoopbackAddress(), port))
+        val p = DatagramPacket(ByteArray(16), 16)
+        try { u.receive(p); String(p.data, 0, p.length) } catch (_: java.net.SocketTimeoutException) { null }
+    }
+
+    // Mạng vừa đổi nên gửi lỗi một lần: lần hỏi sau vẫn phải trả lời
+    @Test fun answersAgainAfterFailedSend() {
+        link.stop()
+        var bad = true
+        val held = ArrayList<Boolean>()
+        link = BoxLink(RuntimeEnvironment.getApplication().getSharedPreferences("t", Context.MODE_PRIVATE), port,
+            { listOf({ _: DatagramSocket -> if (bad) throw java.io.IOException("ENONET") }) }, { held += it })
+        link.start(); Thread.sleep(200)
+        assertEquals(null, ask())
+        bad = false
+        assertEquals("LANE!", ask())
+        link.stop()
+        assertEquals(listOf(true, false), held)
+    }
+
+    // Hai Wi-Fi trùng dải: một đường hỏng thì đường kia vẫn trả lời
+    @Test fun answersOnEveryMatchingNetwork() {
+        link.stop()
+        link = BoxLink(RuntimeEnvironment.getApplication().getSharedPreferences("t", Context.MODE_PRIVATE), port,
+            { listOf({ _: DatagramSocket -> throw java.io.IOException("ENONET") }, { _: DatagramSocket -> }) })
+        link.start(); Thread.sleep(200)
+        assertEquals("LANE!", ask())
+    }
+
+    @Test fun sameNetwork() {
+        fun ip(vararg v: Int) = ByteArray(4) { v[it].toByte() }
+        assertTrue(sameNet(ip(192, 168, 43, 7), ip(192, 168, 43, 200), 24))
+        assertFalse(sameNet(ip(192, 168, 0, 7), ip(192, 168, 1, 7), 24))
+        assertTrue(sameNet(ip(172, 20, 10, 2), ip(172, 20, 10, 14), 28))
+        assertFalse(sameNet(ip(172, 20, 10, 2), ip(172, 20, 10, 18), 28))
+        assertFalse(sameNet(ByteArray(16), ip(1, 2, 3, 4), 24))
     }
 }

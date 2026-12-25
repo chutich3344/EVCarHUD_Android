@@ -290,7 +290,8 @@ class Runner(private val ctx: Context) {
         HudRenderer.reflect = reflect
     }
 
-    val box = BoxLink(prefs)                  // gửi hình và cảnh báo sang ô LANE trên EVLauncher
+    private val boxNet = BoxNet(ctx)
+    val box = BoxLink(prefs, paths = boxNet::paths, hear = boxNet::hear)                  // gửi hình và cảnh báo sang ô LANE trên EVLauncher
     val gps = LocationFallback(ctx)           // tốc độ GPS: chỉ dùng để tính cảnh báo, không hiện lên màn hình
 
     init {
