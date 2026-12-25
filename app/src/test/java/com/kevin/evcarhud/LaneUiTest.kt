@@ -1,6 +1,9 @@
 package com.kevin.evcarhud
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -30,6 +33,9 @@ class LaneUiTest {
 
     private class Host(first: Boolean) : LaneHost {
         var starts = 0
+        var blocked by mutableStateOf(false)
+        override val lanBlocked get() = blocked
+        override fun fixLan() { blocked = false }
         override val version = "test"
         override var helloDone = !first
         override val camPass = "12345678"
@@ -58,6 +64,17 @@ class LaneUiTest {
         return r to h
     }
 
+    @Test fun blockedLocalNetworkIsExplained() {
+        val (r, h) = open()
+        r.camKind = CamKind.WIFI; h.blocked = true; r.running = true
+        ui.waitForIdle()
+        ui.onNodeWithText("Chưa được vào Wi-Fi camera").assertIsDisplayed()
+        ui.onNodeWithText("Cho phép").performClick()
+        ui.waitForIdle()
+        assertFalse(h.blocked)
+        ui.onNodeWithText("Đang mở camera").assertIsDisplayed()
+    }
+
     @Test fun settingsChangeTheRealValues() {
         val (r, h) = open()
         ui.onNodeWithText("Camera đang dừng").assertIsDisplayed()
@@ -80,7 +97,7 @@ class LaneUiTest {
 
     @Test fun firstRunEndsInTheDrivingScreen() {
         val (_, h) = open(first = true)
-        ui.onNodeWithText("Cho phép camera và vị trí").performClick()
+        ui.onNodeWithText("Cho phép các quyền").performClick()
         ui.onNodeWithText("Tiếp tục").performClick()
         ui.onNodeWithText("Để sau").performClick()
         ui.waitForIdle()

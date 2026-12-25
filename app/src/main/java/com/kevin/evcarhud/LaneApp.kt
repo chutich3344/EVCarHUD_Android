@@ -65,6 +65,8 @@ internal interface LaneHost {
     val camPass: String
     val lastCam: String?                     // tên Wi-Fi cam đã nối lần trước
     fun askPermission(done: (Boolean) -> Unit)
+    val lanBlocked: Boolean get() = false     // Android chưa cho LANE vào mạng nội bộ (camera Wi-Fi, box)
+    fun fixLan() {}
     fun startCamera()                        // mở nguồn đang chọn, hỏi quyền nếu thiếu
     fun pickVideo()
     fun wifiNear(): List<String>
@@ -202,11 +204,13 @@ private fun Drive(r: Runner, host: LaneHost, left: Dp, right: Dp, top: Boolean) 
                     r.videoOn -> SmallNote("Đang chạy video thử", left, false, "Dừng") { r.backToCamera() }
                     r.view.ai == DriveView.AI_OFF -> SmallNote("LANE không cảnh báo khi AI tắt", left)
                     broken.isNotEmpty() -> SmallNote(broken.joinToString(". "), left)
+                    r.box.on && host.lanBlocked -> SmallNote("Android đang chặn gửi sang box", left, false, "Cho phép") { host.fixLan() }
                     r.box.on && r.box.dropped -> SmallNote("Mất kết nối box, đang nối lại", left)
                 }
             }
         }
         !r.running && !r.wanted -> BigNote(if (r.videoOn) "Video đã hết" else "Camera đang dừng", "LANE không cảnh báo.", button = "Chạy camera") { host.startCamera() }
+        host.lanBlocked && r.camKind == CamKind.WIFI && !r.videoOn -> BigNote("Chưa được vào Wi-Fi camera", "Android cần anh cho phép LANE tìm thiết bị ở gần, thì mới lấy được hình.", Amber, "Cho phép") { host.fixLan() }
         r.onAir || r.hadLive -> BigNote("Mất hình camera", "LANE không cảnh báo. Đang tự nối lại.", Amber)
         else -> BigNote("Đang mở camera", r.status, Amber)
     }
@@ -280,7 +284,7 @@ private fun WifiSheet(r: Runner, host: LaneHost, close: () -> Unit, done: (Strin
     LaunchedEffect(at) { if (at == 3) { delay(500); done("Đã có hình từ camera hành trình") } }
 
     fun probe() { at = 1; host.wifiProbe({ note = it }) { u ->
-        if (u == null) { at = -1; fail = "Không thấy luồng hình. Kiểm tra lại Wi-Fi của camera, hoặc camera đã khoá luồng." }
+        if (u == null) { at = -1; fail = if (host.lanBlocked) "Android chưa cho LANE vào mạng nội bộ. Bấm Thử lại rồi chọn Cho phép." else "Không thấy luồng hình. Kiểm tra lại Wi-Fi của camera, hoặc camera đã khoá luồng." }
         else { r.streamUrl = u; r.savePrefs(); at = 2; note = u; if (r.camKind != CamKind.WIFI) r.selectCamKind(CamKind.WIFI); host.startCamera(); at = 3 } } }
     fun join(s: String) { fail = ""; name = s; at = 0; note = "Android sẽ hỏi xác nhận, chọn Kết nối"
         host.wifiJoin(s, pass) { ok -> if (ok) probe() else { at = -1; fail = "Không nối được $s: sai mật khẩu hoặc đã huỷ." } } }

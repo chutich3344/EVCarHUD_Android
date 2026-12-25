@@ -39,6 +39,7 @@ internal val LaneFont = FontFamily(
     Font(R.font.be_vietnam_bold, FontWeight(700)), Font(R.font.be_vietnam_extrabold, FontWeight(800)))
 
 class MainActivity : ComponentActivity() {
+    private var host: AndroidHost? = null
     override fun onDestroy() {
         if (isFinishing) RunnerHolder.get(applicationContext).gps.stop()
         super.onDestroy()
@@ -47,6 +48,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         fullScreen()
+        host?.refreshLan()          // vừa cấp quyền trong Cài đặt Android rồi quay lại
         RunnerHolder.get(applicationContext).let { it.resumeIfNeeded(); it.gps.start() }   // quay lại từ nền: mở lại camera nếu đã dừng
     }
 
@@ -72,7 +74,7 @@ class MainActivity : ComponentActivity() {
                 }
                 val late = remember { arrayOfNulls<AndroidHost>(1) }
                 val perms = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { late[0]?.onAnswer() }
-                val host = remember { AndroidHost(this@MainActivity, runner, { perms.launch(it) }, { picker.launch(arrayOf("video/*")) }).also { late[0] = it } }
+                val host = remember { AndroidHost(this@MainActivity, runner, { perms.launch(it) }, { picker.launch(arrayOf("video/*")) }).also { late[0] = it; this@MainActivity.host = it } }
 
                 // Đứng yên lâu: hạ độ sáng màn hình (chỉ trong app, không đổi cài đặt máy)
                 val dimScreen = runner.dimStill && runner.dimNow && runner.running

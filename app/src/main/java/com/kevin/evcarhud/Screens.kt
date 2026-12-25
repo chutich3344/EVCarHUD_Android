@@ -230,7 +230,7 @@ internal fun BoxPage(r: Runner, dir: Int, go: Go) = Page("Ghép với box", { go
     val b = r.box
     Row(Modifier.weight(1f).padding(bottom = 20.dp).page(dir, 1), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(36.dp)) {
         Column(Modifier.weight(1f)) {
-            T("Nhập mã này trong ô LANE trên EVLauncher, chỉ một lần. Box và điện thoại phải chung một Wi-Fi.", 18, color = Soft)
+            T("Nhập mã này trong ô LANE trên EVLauncher, chỉ một lần. Box dùng chung Wi-Fi với điện thoại, hoặc bắt điểm phát của điện thoại.", 18, color = Soft)
             Row(Modifier.padding(top = 8.dp, bottom = 14.dp).semantics { contentDescription = "Mã ghép ${b.code}" }, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 b.code.forEachIndexed { i, c ->
                     Box(Modifier.padding(start = if (i == 3) 12.dp else 0.dp).pop(b.code, 400, i * 50).size(54.dp, 76.dp).clip(RoundedCornerShape(14.dp))
@@ -349,12 +349,12 @@ internal fun HelloPage(r: Runner, step: Int, denied: Int, dir: Int, onSource: (I
     key(step) {
         Column(Modifier.fillMaxHeight().widthIn(max = 640.dp).page(dir, 0), verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)) {
             T(listOf("Cho LANE xem đường", "Lấy hình từ đâu?", "Gắn máy cho thẳng")[step], 38, weight = 700, line = 1.1f)
-            T(listOf("LANE cần camera để đo khoảng cách và vị trí để biết xe đang chạy hay dừng.", "Đổi lại lúc nào cũng được trong Cài đặt.",
+            T(listOf("Android sẽ hỏi lần lượt: camera để đo khoảng cách, vị trí để biết xe chạy hay dừng, thiết bị ở gần để nối camera hành trình và box, và thông báo.", "Đổi lại lúc nào cũng được trong Cài đặt.",
                 "Gắn sau kính lái, nằm ngang, thấy rõ vạch đường. Bước cuối là kéo hai vạch cho khớp với hình.")[step], 19, color = Soft)
             if (step == 1) Seg(CAMS, r.camKind.ordinal, onSelect = onSource)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 when (step) {
-                    0 -> { Pill("Cho phép camera và vị trí", Modifier.shake(denied), Blue, onClick = onPerm); if (denied > 0) Pill("Để sau", onClick = onNext) }
+                    0 -> { Pill("Cho phép các quyền", Modifier.shake(denied), Blue, onClick = onPerm); if (denied > 0) Pill("Để sau", onClick = onNext) }
                     1 -> Pill("Tiếp tục", color = Blue, onClick = onNext)
                     else -> { Pill("Căn vạch", color = Blue, onClick = onFit); Pill("Để sau", onClick = onEnd) }
                 }

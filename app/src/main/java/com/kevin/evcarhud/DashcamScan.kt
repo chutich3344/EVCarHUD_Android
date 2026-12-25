@@ -236,7 +236,7 @@ object DashcamProbe {
         val prefixes = ArrayList<String>()
         try {
             val cm = ctx.getSystemService(ConnectivityManager::class.java)
-            cm.getLinkProperties(net ?: return HOSTS)?.let { lp ->
+            cm.getLinkProperties(net ?: DashcamWifi.current(ctx) ?: return HOSTS)?.let { lp ->
                 for (r in lp.routes) {
                     val g = r.gateway
                     if (g is Inet4Address && !g.isAnyLocalAddress) out += g.hostAddress ?: continue
@@ -247,7 +247,7 @@ object DashcamProbe {
                 }
             }
         } catch (_: Throwable) {}
-        out += if (prefixes.isEmpty()) HOSTS else HOSTS.filter { h -> prefixes.any { h.startsWith(it) } }
+        out += if (prefixes.isEmpty() || net == null) HOSTS else HOSTS.filter { h -> prefixes.any { h.startsWith(it) } }
         return out.distinct()
     }
 

@@ -3,11 +3,19 @@ package com.kevin.evcarhud
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
@@ -34,21 +42,48 @@ internal class AndroidHost(private val ctx: Context, private val r: Runner, priv
     override val lastCam get() = prefs.getString("camSsid", null)
 
     override fun askPermission(done: (Boolean) -> Unit) {
-        val need = listOf(Manifest.permission.CAMERA, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION).filter { !granted(it) }
+        asked = true
+        val need = ArrayList<String>()
+        need += Manifest.permission.CAMERA; need += Manifest.permission.ACCESS_FINE_LOCATION; need += Manifest.permission.ACCESS_COARSE_LOCATION
+        if (Build.VERSION.SDK_INT >= 37) need += LAN                                            // camera Wi-Fi, box
+        if (Build.VERSION.SDK_INT >= 33) need += Manifest.permission.POST_NOTIFICATIONS         // thông báo "LANE đang chạy"
+        need.removeAll { granted(it) }
         if (need.isEmpty()) { onAnswer(); done(cam); return }
         answer = done
         ask(need.toTypedArray())
     }
     fun onAnswer() {
         if (r.gps.hasPermission()) r.gps.start()
+        refreshLan()
         val a = answer; answer = null
         a?.invoke(cam)
     }
 
+    // Android 17 chặn mạng nội bộ (camera Wi-Fi, box) tới khi người dùng cho phép: nối ra thì hết giờ, box cũng không nối vào được
+    override var lanBlocked by mutableStateOf(!lanOk())
+        private set
+    private var asked = false         // mỗi lần mở app hỏi gộp một lượt các quyền còn thiếu
+    private fun lanOk() = Build.VERSION.SDK_INT < 37 || granted(LAN)
+    fun refreshLan() {
+        val was = lanBlocked
+        lanBlocked = !lanOk()
+        if (was && !lanBlocked) { r.box.stop(); r.box.start() }     // mở lại cổng chờ box sau khi được phép
+    }
+    private fun askLan(done: () -> Unit) { answer = { done() }; ask(arrayOf(LAN)) }
+    // Bấm nút trên màn báo: đã từ chối hẳn thì Android không hỏi nữa, mở trang quyền của LANE
+    override fun fixLan() = askLan {
+        if (!lanBlocked) { if (!r.running) startCamera() }
+        else if ((ctx as? Activity)?.shouldShowRequestPermissionRationale(LAN) == false)
+            ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null)))
+    }
+
     // Camera Wi-Fi không cần quyền CAMERA; điện thoại và USB (Android 9+) thì cần
     override fun startCamera() {
-        if (r.camKind == CamKind.WIFI || cam) { if (r.videoOn) r.backToCamera() else r.startCamera() }
-        else askPermission { ok -> if (ok) r.startCamera() else r.status = "Chưa cấp quyền camera" }
+        if (!asked || !cam && r.camKind != CamKind.WIFI) askPermission { openCamera() } else openCamera()
+    }
+    private fun openCamera() {
+        if (r.camKind != CamKind.WIFI && !cam) r.status = "Chưa cấp quyền camera"
+        else if (r.videoOn) r.backToCamera() else r.startCamera()
     }
     override fun pickVideo() { r.pauseForPick(); pick() }
 
@@ -59,6 +94,7 @@ internal class AndroidHost(private val ctx: Context, private val r: Runner, priv
         DashcamWifi.connect(ctx, ssid, pass) { n -> main.post { if (id == job) done(n != null) } }
     }
     override fun wifiProbe(say: (String) -> Unit, done: (String?) -> Unit) {
+        if (lanBlocked) { askLan { if (lanBlocked) done(null) else wifiProbe(say, done) }; return }
         val id = ++job
         val was = r.running
         if (was) r.stop()                    // cam thường chỉ cho 1 máy xem: dừng luồng đang chạy để dò
@@ -74,7 +110,7 @@ internal class AndroidHost(private val ctx: Context, private val r: Runner, priv
     override fun wifiCancel() { job++ }
     override fun copyCamLog() {
         val txt = "LANE nhật ký cam (Android ${android.os.Build.VERSION.SDK_INT}, ${android.os.Build.MODEL})\n" +
-            "URL: ${r.streamUrl}\nTrạng thái: ${r.status}\nMạng lúc này: ${DashcamLog.networks(ctx)}\n" + DashcamLog.text()
+            "URL: ${r.streamUrl}\nTrạng thái: ${r.status}\nQuyền mạng nội bộ: ${if (lanBlocked) "CHƯA CÓ" else "có"}\nMạng lúc này: ${DashcamLog.networks(ctx)}\n" + DashcamLog.text()
         (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("LANE log", txt))
     }
     override fun shareThermal() = r.thermalLog.share(ctx)
@@ -93,6 +129,8 @@ internal class AndroidHost(private val ctx: Context, private val r: Runner, priv
     override fun shots(e: EventView): List<ImageBitmap> = saved[e.id]?.let { r.clips.shots(it) }?.map { it.asImageBitmap() } ?: emptyList()
     override fun mark(e: EventView, ok: Boolean?) { saved[e.id]?.let { if (ok == null) r.clips.unmark(it) else r.clips.mark(it, ok) } }
 }
+
+private const val LAN = "android.permission.ACCESS_LOCAL_NETWORK"
 
 // "20261224_181200" -> "Hôm nay 18:12"
 internal fun whenText(name: String, now: Calendar = Calendar.getInstance()): String {
