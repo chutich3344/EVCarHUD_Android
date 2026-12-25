@@ -349,12 +349,12 @@ internal fun HelloPage(r: Runner, step: Int, denied: Int, dir: Int, onSource: (I
     key(step) {
         Column(Modifier.fillMaxHeight().widthIn(max = 640.dp).page(dir, 0), verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)) {
             T(listOf("Cho LANE xem đường", "Lấy hình từ đâu?", "Gắn máy cho thẳng")[step], 38, weight = 700, line = 1.1f)
-            T(listOf("LANE cần camera để đo khoảng cách và vị trí để biết xe đang chạy hay dừng.", "Đổi lại lúc nào cũng được trong Cài đặt.",
+            T(listOf("Android sẽ hỏi lần lượt: camera để đo khoảng cách, vị trí để biết xe chạy hay dừng, thiết bị ở gần để nối camera hành trình và box, và thông báo.", "Đổi lại lúc nào cũng được trong Cài đặt.",
                 "Gắn sau kính lái, nằm ngang, thấy rõ vạch đường. Bước cuối là kéo hai vạch cho khớp với hình.")[step], 19, color = Soft)
             if (step == 1) Seg(CAMS, r.camKind.ordinal, onSelect = onSource)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 when (step) {
-                    0 -> { Pill("Cho phép camera và vị trí", Modifier.shake(denied), Blue, onClick = onPerm); if (denied > 0) Pill("Để sau", onClick = onNext) }
+                    0 -> { Pill("Cho phép các quyền", Modifier.shake(denied), Blue, onClick = onPerm); if (denied > 0) Pill("Để sau", onClick = onNext) }
                     1 -> Pill("Tiếp tục", color = Blue, onClick = onNext)
                     else -> { Pill("Căn vạch", color = Blue, onClick = onFit); Pill("Để sau", onClick = onEnd) }
                 }

@@ -97,7 +97,7 @@ class LaneUiTest {
 
     @Test fun firstRunEndsInTheDrivingScreen() {
         val (_, h) = open(first = true)
-        ui.onNodeWithText("Cho phép camera và vị trí").performClick()
+        ui.onNodeWithText("Cho phép các quyền").performClick()
         ui.onNodeWithText("Tiếp tục").performClick()
         ui.onNodeWithText("Để sau").performClick()
         ui.waitForIdle()

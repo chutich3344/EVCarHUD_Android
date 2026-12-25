@@ -42,13 +42,19 @@ internal class AndroidHost(private val ctx: Context, private val r: Runner, priv
     override val lastCam get() = prefs.getString("camSsid", null)
 
     override fun askPermission(done: (Boolean) -> Unit) {
-        val need = listOf(Manifest.permission.CAMERA, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION).filter { !granted(it) }
+        asked = true
+        val need = ArrayList<String>()
+        need += Manifest.permission.CAMERA; need += Manifest.permission.ACCESS_FINE_LOCATION; need += Manifest.permission.ACCESS_COARSE_LOCATION
+        if (Build.VERSION.SDK_INT >= 37) need += LAN                                            // camera Wi-Fi, box
+        if (Build.VERSION.SDK_INT >= 33) need += Manifest.permission.POST_NOTIFICATIONS         // thông báo "LANE đang chạy"
+        need.removeAll { granted(it) }
         if (need.isEmpty()) { onAnswer(); done(cam); return }
         answer = done
         ask(need.toTypedArray())
     }
     fun onAnswer() {
         if (r.gps.hasPermission()) r.gps.start()
+        refreshLan()
         val a = answer; answer = null
         a?.invoke(cam)
     }
@@ -56,14 +62,14 @@ internal class AndroidHost(private val ctx: Context, private val r: Runner, priv
     // Android 17 chặn mạng nội bộ (camera Wi-Fi, box) tới khi người dùng cho phép: nối ra thì hết giờ, box cũng không nối vào được
     override var lanBlocked by mutableStateOf(!lanOk())
         private set
-    private var lanAsked = false
+    private var asked = false         // mỗi lần mở app hỏi gộp một lượt các quyền còn thiếu
     private fun lanOk() = Build.VERSION.SDK_INT < 37 || granted(LAN)
     fun refreshLan() {
         val was = lanBlocked
         lanBlocked = !lanOk()
         if (was && !lanBlocked) { r.box.stop(); r.box.start() }     // mở lại cổng chờ box sau khi được phép
     }
-    private fun askLan(done: () -> Unit) { answer = { refreshLan(); done() }; ask(arrayOf(LAN)) }
+    private fun askLan(done: () -> Unit) { answer = { done() }; ask(arrayOf(LAN)) }
     // Bấm nút trên màn báo: đã từ chối hẳn thì Android không hỏi nữa, mở trang quyền của LANE
     override fun fixLan() = askLan {
         if (!lanBlocked) { if (!r.running) startCamera() }
@@ -73,9 +79,11 @@ internal class AndroidHost(private val ctx: Context, private val r: Runner, priv
 
     // Camera Wi-Fi không cần quyền CAMERA; điện thoại và USB (Android 9+) thì cần
     override fun startCamera() {
-        if (lanBlocked && !lanAsked && (r.camKind == CamKind.WIFI || r.box.on)) { lanAsked = true; askLan { startCamera() }; return }
-        if (r.camKind == CamKind.WIFI || cam) { if (r.videoOn) r.backToCamera() else r.startCamera() }
-        else askPermission { ok -> if (ok) r.startCamera() else r.status = "Chưa cấp quyền camera" }
+        if (!asked || !cam && r.camKind != CamKind.WIFI) askPermission { openCamera() } else openCamera()
+    }
+    private fun openCamera() {
+        if (r.camKind != CamKind.WIFI && !cam) r.status = "Chưa cấp quyền camera"
+        else if (r.videoOn) r.backToCamera() else r.startCamera()
     }
     override fun pickVideo() { r.pauseForPick(); pick() }
 
