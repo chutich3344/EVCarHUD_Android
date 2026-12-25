@@ -24,6 +24,8 @@ Completed:
 - Cảnh báo va chạm làm lại theo kết quả giả lập (tools/gia-lap): Motion.kt đo tốc độ áp sát theo thời gian cho từng vật nên đúng ở mọi số hình/giây
   (bản cũ ở 60 hình/giây gần như không báo); áp sát nhanh thì báo đỏ sớm hơn; tính từ mũi xe; bù trễ hình; mình đang phanh đủ thì chỉ nhắc vàng;
   nhận người và xe băng ngang; xe đỗ, xe chạy song song, xe dài mình đang vượt không còn bị coi là cắt đầu; comma.ai đoán bừa thì không báo.
+- Giả lập 1.000.000 tình huống, luật 2.0.10 so với luật mới: báo kịp 14,5% lên 45,5%; không báo 46% xuống 8,4%; báo đỏ nhầm 8,2% xuống 5,6%; nhắc vàng thừa 17,6% xuống 7%.
+  Còn yếu: xe cắt ngang giao lộ (kịp 22,5%), xe trước phanh gấp (báo đỏ thừa 28,6% khi mình đang tự phanh). Đây là giả lập, không phải video thật.
 - Đèn giao thông: đọc màu đỏ / vàng / xanh ngay từ ảnh YOLO đã nhìn; đang chạy nhanh tới đèn đỏ mà chưa giảm tốc thì nhắc vàng.
 - comma.ai bản 14/12/2026 (openpilot 1.0), tên tệp mới; NPU không chạy được thì tự lùi về bản nhẹ cũ. YOLOX vẫn là bản Tiny.
 
