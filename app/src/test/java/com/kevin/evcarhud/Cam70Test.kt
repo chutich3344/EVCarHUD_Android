@@ -115,6 +115,11 @@ class Cam70Test {
         } finally { s.release() }
     }
 
+    // 0.1.237: 561 px ở khung ngang 1280
+    @Test fun fovMatchesTheOldApp() {
+        assertEquals(561.0, 640 / kotlin.math.tan(Math.toRadians(Cam70.HFOV / 2.0)), 2.0)
+    }
+
     // Cam đăng ký qua http:// nên app phải được phép dùng HTTP thường, thiếu là Android chặn
     @Test fun plainHttpIsAllowed() {
         val m = listOf("src/main/AndroidManifest.xml", "app/src/main/AndroidManifest.xml").map { java.io.File(it) }.first { it.exists() }.readText()

@@ -14,6 +14,9 @@ import java.net.URL
 // 3. Nhận hình qua UDP. Qua TCP cam dừng sau khoảng 6 giây.
 object Cam70 {
     const val REFRESH_MS = 3000L
+    // Tiêu cự 561 px ở khung ngang 1280 (đo từ video 70mai thật ở bản 0.1.237) = góc 97,5°.
+    // Để 63° như camera điện thoại thì khoảng cách bị thổi lên gần gấp đôi.
+    const val HFOV = 97.5f
     @Volatile internal var httpPort = 80
     @Volatile internal var enabled = true   // chỉ bài kiểm thử tắt, để thấy lại lỗi khi thiếu bước đăng ký
 

@@ -288,6 +288,8 @@ class Runner(private val ctx: Context) {
         HudRenderer.camH = camH
         HudRenderer.reflect = reflect
     }
+    // Góc nhìn của camera Wi‑Fi nhớ riêng, vì camera điện thoại tự đọc góc của nó mỗi lần mở
+    fun saveFov() { if (camKind == CamKind.WIFI) prefs.edit().putFloat("hfovWifi", hfov).apply() }
     fun logInfo(): String = "Nhật ký: ${alertLog.count} lần trong phiên này, lưu ở ${alertLog.dir.absolutePath}"
 
     val box = BoxLink(prefs)                  // gửi hình và cảnh báo sang ô LANE trên EVLauncher
@@ -1116,6 +1118,7 @@ class Runner(private val ctx: Context) {
                 curSrc = d
                 d.open()
                 if (d is CameraSource && d.hfovDeg > 0f) hfov = d.hfovDeg.coerceIn(20f, 140f)
+                if (d is NetStreamSource) hfov = prefs.getFloat("hfovWifi", if (d.is70mai) Cam70.HFOV else hfov)
 
                 val frameQ = ArrayBlockingQueue<FrameJob>(2)
                 val inferQ = ArrayBlockingQueue<InferJob>(2)

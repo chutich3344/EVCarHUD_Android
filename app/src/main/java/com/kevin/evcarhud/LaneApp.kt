@@ -155,7 +155,9 @@ internal fun LaneApp(r: Runner, host: LaneHost, font: FontFamily, video: String?
         }
 
         CompositionLocalProvider(LocalDensity provides Density(u, 1f), LocalLaneFont provides font) {
-            if (page != "fit") Box(Modifier.fillMaxSize().then(if (r.reflect && page == "") Modifier.graphicsLayer { scaleX = -1f } else Modifier)) { Drive(r, host, left, right, page == "") }
+            // Mở trang khác thì giấu số và thông báo của màn lái, không để chữ lộ dưới lớp nền mờ
+            val under by animateFloatAsState(if (veil) 0f else 1f, tween(180), label = "under")
+            if (page != "fit") Box(Modifier.fillMaxSize().graphicsLayer { alpha = under }.then(if (r.reflect && page == "") Modifier.graphicsLayer { scaleX = -1f } else Modifier)) { Drive(r, host, left, right, page == "") }
             if (page == "") GearButton(Modifier.align(Alignment.TopEnd).padding(top = 14.dp, end = 14.dp + right)) { nav("main") }
             if (veil) Box(Modifier.fillMaxSize().fade().background(if (page == "hi") Panel else Color(0xE0141414))
                 .clickable(remember { MutableInteractionSource() }, null) {}.padding(start = 28.dp + left, end = 28.dp + right)) {

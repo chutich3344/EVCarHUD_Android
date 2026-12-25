@@ -24,6 +24,7 @@ Completed:
 - Không tới được cam thì màn lái nói rõ vì sao (chưa vào Wi-Fi, sai Wi-Fi, bị chặn, app 70mai đang giữ cam, cam không trả lời), có nút sao chép nhật ký.
 - Cam 70mai (Cam70.kt): vào cam theo đúng cách của app EVCarHUD 0.1.237 (repo EVCarHUD_P4, Mai70Cam.kt): đăng ký IP qua HTTP hisnet/client.cgi trước khi xin hình,
   đăng ký lại mỗi 3 giây, nhận hình qua UDP. Thiếu bước này cam không trả lời DESCRIBE. Manifest phải cho HTTP thường. Có Cam70Test với cam giả. CHƯA THỬ với cam thật.
+- Góc nhìn cam 70mai tự đặt 97,5 độ (tiêu cự 561 px ở 1280, theo 0.1.237), nhớ riêng cho cam Wi-Fi. Trước đó để 63 độ nên số mét lớn gần gấp đôi thật.
 - Cảnh báo va chạm làm lại theo kết quả giả lập (tools/gia-lap): Motion.kt đo tốc độ áp sát theo thời gian cho từng vật nên đúng ở mọi số hình/giây
   (bản cũ ở 60 hình/giây gần như không báo); áp sát nhanh thì báo đỏ sớm hơn; tính từ mũi xe; bù trễ hình; mình đang phanh đủ thì chỉ nhắc vàng;
   nhận người và xe băng ngang; xe đỗ, xe chạy song song, xe dài mình đang vượt không còn bị coi là cắt đầu; comma.ai đoán bừa thì không báo.

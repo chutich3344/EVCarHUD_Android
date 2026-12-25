@@ -173,7 +173,7 @@ private fun FitTab(r: Runner, go: Go) {
         r.hoodAuto = it == 0; if (it > 0) r.hoodCut = HOODS[it - 1]
         r.savePrefs()
     }
-    SlideRow("FOV ngang camera", "${r.hfov.roundToInt()}°", r.hfov, 20f..140f, "Camera hành trình thường 120 đến 130°.") { r.hfov = it }
+    SlideRow("FOV ngang camera", "${r.hfov.roundToInt()}°", r.hfov, 20f..140f, "Cam 70mai tự đặt 98°. Chỉ chỉnh khi số mét bị sai.", r::saveFov) { r.hfov = it }
     SlideRow("Đường chân trời", "${(r.horizon * 100).roundToInt()}%", r.horizon, HOR_MIN..HOR_MAX, "Tính từ mép trên khung hình.", r::savePrefs) { r.horizon = it }
     SwitchRow("Tự hiệu chỉnh", "Xe chạy thẳng trên 20 km/h thì tự chỉnh chân trời và độ lệch ngang.", r.autoCal) { r.autoCal = it; r.savePrefs() }
     SlideRow("Chiều cao camera", "%.2f m".format(r.camH).replace('.', ','), r.camH, .6f..2.2f, "Từ mặt đường tới ống kính.", r::savePrefs) { r.camH = it }

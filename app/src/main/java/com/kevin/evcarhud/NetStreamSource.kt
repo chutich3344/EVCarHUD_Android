@@ -61,6 +61,7 @@ class NetStreamSource(
         private set
     private var lastPts = -1L
     @Volatile private var mai70: Thread? = null      // luồng giữ đăng ký với cam 70mai
+    val is70mai get() = mai70 != null
     @Volatile private var mai70Error: String? = null
 
     private fun live() = !closed && alive()
