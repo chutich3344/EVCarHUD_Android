@@ -238,6 +238,7 @@ object DashcamProbe {
                 for (p in RTSP_PATHS) {
                     if (!alive()) return null
                     val url = if (port == 554) "rtsp://$h$p" else "rtsp://$h:$port$p"
+                    if (Cam70.isPath(p)) Cam70.ipOn(net, h)?.let { Cam70.register(Cam70.Link(net, h, it)) }
                     if (!describeOk(net, h, port, p)) continue
                     progress("Mở thử $url…")
                     if (frameOk(ctx, url)) return url

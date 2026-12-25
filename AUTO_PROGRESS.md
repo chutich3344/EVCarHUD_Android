@@ -22,6 +22,8 @@ Completed:
 - Số khoảng cách: xe chỉ comma.ai thấy phải đo ổn định 0,7 s và dưới 100 m mới hiện; YOLOX thấy thì hiện ngay. Luật cảnh báo không đổi.
 - Android 17: hạ targetSdk về 36 để Android tự cho vào mạng nội bộ (cam Wi-Fi, box), khỏi phải xin ACCESS_LOCAL_NETWORK. Phần xin quyền vẫn giữ cho lúc lên 37. CHƯA THỬ trên máy.
 - Không tới được cam thì màn lái nói rõ vì sao (chưa vào Wi-Fi, sai Wi-Fi, bị chặn, app 70mai đang giữ cam, cam không trả lời), có nút sao chép nhật ký.
+- Cam 70mai (Cam70.kt): vào cam theo đúng cách của app EVCarHUD 0.1.237 (repo EVCarHUD_P4, Mai70Cam.kt): đăng ký IP qua HTTP hisnet/client.cgi trước khi xin hình,
+  đăng ký lại mỗi 3 giây, nhận hình qua UDP. Thiếu bước này cam không trả lời DESCRIBE. Manifest phải cho HTTP thường. Có Cam70Test với cam giả. CHƯA THỬ với cam thật.
 - Cảnh báo va chạm làm lại theo kết quả giả lập (tools/gia-lap): Motion.kt đo tốc độ áp sát theo thời gian cho từng vật nên đúng ở mọi số hình/giây
   (bản cũ ở 60 hình/giây gần như không báo); áp sát nhanh thì báo đỏ sớm hơn; tính từ mũi xe; bù trễ hình; mình đang phanh đủ thì chỉ nhắc vàng;
   nhận người và xe băng ngang; xe đỗ, xe chạy song song, xe dài mình đang vượt không còn bị coi là cắt đầu; comma.ai đoán bừa thì không báo.

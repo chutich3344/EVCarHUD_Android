@@ -60,6 +60,8 @@ class NetStreamSource(
     override var frameUs = 33_333L
         private set
     private var lastPts = -1L
+    @Volatile private var mai70: Thread? = null      // luồng giữ đăng ký với cam 70mai
+    @Volatile private var mai70Error: String? = null
 
     private fun live() = !closed && alive()
 
@@ -71,6 +73,7 @@ class NetStreamSource(
         val port = if (u.port > 0) u.port else if (scheme == "rtsp") 554 else 80
         lockWifi()
         if (scheme == "rtsp") {
+            if (Cam70.isPath(u.path)) registerCam70(host)
             rtsp = openRtsp(u, host, port)
             reader = Thread({ guard { rtspLoop(u, host, port) } }, "rtsp-src").also { it.start() }
         } else {
@@ -85,6 +88,17 @@ class NetStreamSource(
             while (true) { val l = readLine(input) ?: break; if (l.isEmpty()) break }
             reader = Thread({ guard { mjpeg(input) } }, "mjpeg-src").also { it.start() }
         }
+    }
+
+    // Cam 70mai phải đăng ký trước rồi mới xin hình (Cam70.kt)
+    private fun registerCam70(host: String) {
+        val l = Cam70.link(context, host) ?: return   // chưa vào Wi‑Fi cam: để bước kết nối nói rõ lý do
+        val e = Cam70.register(l)
+        DashcamLog.add("đăng ký 70mai với IP ${l.ip}: ${e ?: "cam đã nhận"}")
+        mai70Error = e
+        if (e != null) return                         // cam khác cũng có thể dùng đường dẫn này: cứ thử xin hình
+        udpHosts.add(host)
+        mai70 = Cam70.keep(l) { live() }
     }
 
     // Nhiều cam (SigmaStar, 70mai…) chỉ phát RTP qua UDP. Cam nào đã biết thì vào thẳng UDP, khỏi chờ TCP hết giờ mỗi lần mở lại.
@@ -206,6 +220,7 @@ class NetStreamSource(
 
     override fun release() {
         closed = true
+        mai70?.interrupt()
         synchronized(lock) { lock.notifyAll() }
         try { rtsp?.bye() } catch (_: Throwable) {}
         try { socket?.close() } catch (_: Throwable) {}
@@ -322,7 +337,8 @@ class NetStreamSource(
         private fun request(method: String, uri: String, extra: String = ""): Resp {
             var r = try { send(method, uri, extra) } catch (e: SocketTimeoutException) {
                 if (method == "SETUP") throw SetupFailed("không trả lời")
-                throw IllegalStateException("Camera không trả lời lệnh $method (luồng có thể bị khoá hoặc sai đường dẫn)")
+                throw IllegalStateException(mai70Error?.let { "Camera 70mai chưa nhận đăng ký ($it). Tắt mở lại Wi-Fi của camera." }
+                    ?: "Camera không trả lời lệnh $method (luồng có thể bị khoá hoặc sai đường dẫn)")
             }
             if (r.code == 401 && user != null && authHeader == null) {
                 val wa = r.headers["www-authenticate"] ?: throw IllegalStateException("Camera đòi đăng nhập")
@@ -401,6 +417,7 @@ class NetStreamSource(
         }
 
         fun handshake() {
+            if (mai70 != null) request("OPTIONS", base)   // cùng thứ tự lệnh với bản 0.1.237
             val d = request("DESCRIBE", base, "Accept: application/sdp\r\n")
             val contentBase = d.headers["content-base"] ?: d.headers["content-location"] ?: base
             // Chỉ lấy phần m=video của SDP
@@ -442,7 +459,7 @@ class NetStreamSource(
             }
             val transport = if (udp) {
                 openUdp()
-                "Transport: RTP/AVP;unicast;client_port=${rtpSock!!.localPort}-${rtpSock!!.localPort + 1}\r\n"
+                "Transport: ${if (mai70 != null) "RTP/AVP/UDP" else "RTP/AVP"};unicast;client_port=${rtpSock!!.localPort}-${rtpSock!!.localPort + 1}\r\n"
             } else "Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n"
             val s = request("SETUP", track, transport)
             val sh = s.headers["session"] ?: throw IllegalStateException("Camera không trả Session")
