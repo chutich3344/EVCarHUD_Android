@@ -104,6 +104,17 @@ class CoreTest {
         repeat(20) { assertEquals(0, frame(listOf(car(7f, off = 1.9f, cls = 3, width = 0.75f)), 30f)) }
     }
 
+    // Áp sát rồi vượt xe buýt ở làn bên: hộp lộ cả hông nên mép trong là đầu xa của xe, nhích dần vào giữa ảnh
+    @Test fun longBusInNextLaneStaysQuiet() {
+        var d = 30f
+        while (d > 6f) {
+            val x1 = 640f + f * 2.3f / (d + 11f); val x2 = 640f + f * 4.8f / d; val y = 360f + f * 1.22f / d
+            val level = frame(listOf(Detection(5, 0.9f, x1, y - f * 3f / d, x2, y, 1, 0f, 0f)), 60f)
+            assertEquals("cách $d m", 0, level)
+            d -= 1.4f
+        }
+    }
+
     // Người băng qua đường, tới giữa đường đúng lúc xe mình tới
     @Test fun pedestrianCrossingWarnsBeforeEnteringPath() {
         var d = 30f; var off = 5f; var level = 0; var at = 99f

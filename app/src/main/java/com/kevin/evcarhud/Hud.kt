@@ -192,8 +192,15 @@ object HudRenderer {
                 val m = objDist(cam, d)
                 if (m < 120f) {
                     // Lệch ngang tính tới MÉP gần đường đi nhất của hộp: tâm hộp trôi theo hông xe khi tới gần nên hay báo nhầm xe đỗ
-                    val py = planYAt(o, m); val a = (d.x1 - cam.cx) / cam.f * m - py; val b = (d.x2 - cam.cx) / cam.f * m - py
-                    motion.put(d.id, ptsUs, m, if (a + b < 0f) b else a)
+                    val a = (d.x1 - cam.cx) / cam.f * m; val b = (d.x2 - cam.cx) / cam.f * m; val py = planYAt(o, m)
+                    val left = a + b < 2f * py
+                    var e = if (left) b else a
+                    // Xe bên cạnh lộ cả hông: mép trong của hộp là đầu XA của xe, nhìn gần đường mình hơn thật và cứ nhích
+                    // vào khi mình tới gần. Trả lại đúng chỗ theo chiều dài thường gặp của loại xe.
+                    val len = classLength(d.cls)
+                    e = if (left == (e < 0f)) e * (1f + len / m) - planYAt(o, m + len) else e - py
+                    // Vật đang đè lên giữa đường đi thì tính là 0 (luật xe trước lo), khỏi lẫn trái với phải
+                    motion.put(d.id, ptsUs, m, if (left) min(e, 0f) else max(e, 0f))
                 }
             }
         }
@@ -394,6 +401,15 @@ object HudRenderer {
     private fun groundDist(cam: Cam, d: Detection): Float {
         val dy = d.y2 - cam.cy
         return if (dy < 2f) Float.MAX_VALUE else cam.f * camH / dy
+    }
+
+    // Chiều dài thân xe để bù phần hông lộ ra (m), lấy thấp hơn thật cho chắc
+    private fun classLength(c: Int): Float = when (c) {
+        2 -> 3.2f
+        5 -> 7.5f
+        7 -> 5f
+        1, 3 -> 1.3f
+        else -> 0f
     }
 
     // Bề ngang thật theo loại (m), để đo khoảng cách theo bề rộng hộp (nhìn từ phía sau)
@@ -912,7 +928,9 @@ object HudRenderer {
             }
             if (ttc < Float.MAX_VALUE) riskTtc = ttc
             // Mình đang phanh đủ mạnh để dừng kịp: chỉ nhắc vàng, không kêu
-            val braking = egoBrake > (if (crawl) 0.5f else 1f) && grow == 0f && closing * closing / (2f * egoBrake) < dHit - (if (crawl) 0.3f else 1f)
+            // Tốc độ áp sát là số trung bình của 0,9 giây vừa rồi nên khi đang phanh nó luôn cao hơn lúc này: trừ phần đã phanh được
+            val cNow = max(0f, closing - egoBrake * 0.45f)
+            val braking = egoBrake > (if (crawl) 0.5f else 1f) && grow == 0f && cNow * cNow / (2f * egoBrake) < dHit - (if (crawl) 0.3f else 1f)
             val limit = max(WARN_MIN_DIST, vEgo * (if (rain) HEADWAY_RAIN_S else WARN_HEADWAY_S))
             val gap = modeGap(roadMode, warnSpeedKmh)
             val ttcDanger = dangerTtc(max(0f, closing) + grow * 0.8f, rain)

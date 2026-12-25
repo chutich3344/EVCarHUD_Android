@@ -23,7 +23,7 @@ Completed:
 - Android 17 (targetSdk 37): khai và xin quyền ACCESS_LOCAL_NETWORK; thiếu thì cam Wi-Fi hết giờ và box không nối vào được. Chưa có quyền thì màn lái nói rõ, có nút Cho phép.
 - Cảnh báo va chạm làm lại theo kết quả giả lập (tools/gia-lap): Motion.kt đo tốc độ áp sát theo thời gian cho từng vật nên đúng ở mọi số hình/giây
   (bản cũ ở 60 hình/giây gần như không báo); áp sát nhanh thì báo đỏ sớm hơn; tính từ mũi xe; bù trễ hình; mình đang phanh đủ thì chỉ nhắc vàng;
-  nhận người và xe băng ngang; xe đỗ, xe chạy song song không còn bị coi là cắt đầu; comma.ai đoán bừa thì không báo.
+  nhận người và xe băng ngang; xe đỗ, xe chạy song song, xe dài mình đang vượt không còn bị coi là cắt đầu; comma.ai đoán bừa thì không báo.
 - Đèn giao thông: đọc màu đỏ / vàng / xanh ngay từ ảnh YOLO đã nhìn; đang chạy nhanh tới đèn đỏ mà chưa giảm tốc thì nhắc vàng.
 - comma.ai bản 14/12/2026 (openpilot 1.0), tên tệp mới; NPU không chạy được thì tự lùi về bản nhẹ cũ. YOLOX vẫn là bản Tiny.
 
