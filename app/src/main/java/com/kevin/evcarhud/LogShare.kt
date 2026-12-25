@@ -52,11 +52,11 @@ object LogShare {
             putExtra(Intent.EXTRA_STREAM, uri)
             putExtra(Intent.EXTRA_SUBJECT, f.name)
             clipData = ClipData.newRawUri(f.name, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return try { ctx.startActivity(Intent(i).setPackage(DRIVE)); true }
         catch (_: ActivityNotFoundException) {
-            try { ctx.startActivity(Intent.createChooser(i, "Gửi nhật ký")); true } catch (_: ActivityNotFoundException) { false }
+            try { ctx.startActivity(Intent.createChooser(i, "Gửi nhật ký").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true } catch (_: ActivityNotFoundException) { false }
         }
     }
 }

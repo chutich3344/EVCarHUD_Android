@@ -230,6 +230,7 @@ class CoreTest {
     private fun runOnce(comma: Boolean): Runner {
         val ctx = RuntimeEnvironment.getApplication()
         ctx.getSharedPreferences("evcarhud", 0).edit()
+            .putInt("tidy", 1)      // máy đã cập nhật: cài đặt cũ đã dọn rồi, không dọn nữa
             .putBoolean("commaOn", comma).putInt("camKind", CamKind.WIFI.ordinal).putString("streamUrl", "bad://x").commit()
         val r = Runner(ctx)
         r.startCamera()

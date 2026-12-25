@@ -93,8 +93,11 @@ class LaneUiTest {
         ui.onNodeWithText("Nâng cao").assertDoesNotExist()
         ui.onNodeWithText("Gửi nhật ký").performClick()
         assertEquals(1, h.logs)
+        ui.mainClock.autoAdvance = false        // màn căn vạch chuyển động liên tục nên không bao giờ "đứng yên"
         ui.onNodeWithText("Căn camera").performClick()
+        ui.mainClock.advanceTimeBy(1000)
         ui.onNodeWithText("Số mét sai?").performClick()
+        ui.mainClock.advanceTimeBy(1000)
         ui.onNodeWithText("Xe trước cách bao nhiêu mét?").assertIsDisplayed()
     }
 
