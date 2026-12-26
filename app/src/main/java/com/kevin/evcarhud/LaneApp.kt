@@ -76,6 +76,7 @@ internal interface LaneHost {
     val camHogsWifi: Boolean get() = false     // Wi-Fi chính của máy đang nằm ở cam nên box, hotspot bị rớt
     val canSplitWifi: Boolean get() = true     // máy nối được hai Wi-Fi cùng lúc
     fun openWifi() {}
+    fun openHotspot() {}
     fun measured(): Float                    // khoảng cách LANE đang đo tới xe trước, NaN nếu không thấy
 }
 
@@ -198,7 +199,7 @@ private fun Drive(r: Runner, host: LaneHost, left: Dp, right: Dp, top: Boolean) 
                     r.box.on && host.lanBlocked -> SmallNote("Android đang chặn gửi sang box", left, false, "Cho phép") { host.fixLan() }
                     r.box.on && !r.box.connected && r.camKind == CamKind.WIFI && host.camHogsWifi ->
                         if (host.canSplitWifi) SmallNote("Wi-Fi đang ở cam. Chọn hotspot, LANE tự nối lại cam", left, false, "Đổi Wi-Fi") { host.openWifi() }
-                        else SmallNote("Máy này chỉ giữ được một Wi-Fi. Bật điểm phát trên điện thoại cho box", left)
+                        else SmallNote("Đã thử: máy chỉ giữ một Wi-Fi. Bật điểm phát cho box bắt vào", left, false, "Điểm phát") { host.openHotspot() }
                     r.box.on && r.box.dropped -> SmallNote("Mất kết nối box, đang nối lại", left)
                 }
             }

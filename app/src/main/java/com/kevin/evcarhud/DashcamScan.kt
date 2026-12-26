@@ -123,10 +123,12 @@ object DashcamWifi {
                 .build()
         } catch (e: Throwable) { Log.w(DTAG, "specifier", e); onResult(null); return }
         var done = false
+        val had = otherWifi(ctx, null)
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(n: Network) {
                 DashcamLog.add("Wi‑Fi cam riêng của app đã có: $n")
                 network = n
+                if (had) judge(ctx, n)
                 if (!done) { done = true; onResult(n) }
             }
             override fun onUnavailable() { DashcamLog.add("Android không nối được Wi‑Fi cam (huỷ / sai mật khẩu / hết giờ)"); denyUntil = SystemClock.elapsedRealtime() + 30_000L; if (!done) { done = true; onResult(null) } }
@@ -170,11 +172,30 @@ object DashcamWifi {
     }
 
     // Máy đang dùng Wi‑Fi chính để vào cam: box và hotspot bị rớt. Đổi Wi‑Fi chính sang hotspot thì app tự nối cam bằng đường riêng (ensure).
-    // Máy không giữ được hai Wi‑Fi thì đường riêng cũng làm rớt hotspot, nên cũng tính.
-    fun hogs(ctx: Context) = if (network != null) !canSplit(ctx) else systemSsid(ctx)?.let { it == saved(ctx) || looksLikeCam(it) } == true
-    fun canSplit(ctx: Context) = android.os.Build.VERSION.SDK_INT >= 31 && try {
-        (ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager).isStaConcurrencyForLocalOnlyConnectionsSupported
+    // Đã thử và thấy máy chỉ giữ được một Wi‑Fi thì đường riêng cũng làm rớt hotspot, nên cũng tính.
+    fun hogs(ctx: Context) = if (network != null) splitFails(ctx) else systemSsid(ctx)?.let { it == saved(ctx) || looksLikeCam(it) } == true
+
+    // Không tin lời Android báo "không hỗ trợ": cứ thử thật, rồi nhớ kết quả của lần thử
+    fun splitFails(ctx: Context) = ctx.getSharedPreferences("evcarhud", Context.MODE_PRIVATE).getInt("wifiSplit", 0) == 2
+    fun claims(ctx: Context): String {
+        val w = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        fun ask(sdk: Int, f: () -> Boolean) = if (android.os.Build.VERSION.SDK_INT < sdk) "?" else try { if (f()) "có" else "không" } catch (_: Throwable) { "?" }
+        return "cam riêng ${ask(31) { w.isStaConcurrencyForLocalOnlyConnectionsSupported }}, hai Wi-Fi internet ${ask(33) { w.isStaConcurrencyForMultiInternetSupported }}, " +
+            "vừa Wi-Fi vừa điểm phát ${ask(30) { w.isStaApConcurrencySupported }}. Thử thật: ${when (ctx.getSharedPreferences("evcarhud", Context.MODE_PRIVATE).getInt("wifiSplit", 0)) { 1 -> "giữ được cả hai"; 2 -> "rớt Wi-Fi chính"; else -> "chưa thử" }}"
+    }
+    private fun otherWifi(ctx: Context, mine: Network?): Boolean = try {
+        val cm = ctx.applicationContext.getSystemService(ConnectivityManager::class.java)
+        @Suppress("DEPRECATION")
+        cm.allNetworks.any { it != mine && cm.getNetworkCapabilities(it)?.let { c -> c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN) } == true }
     } catch (_: Throwable) { false }
+    // Có Wi‑Fi chính trước khi nối cam: vài giây sau xem nó còn không
+    private fun judge(ctx: Context, mine: Network) = Thread({
+        SystemClock.sleep(6000)
+        if (network != mine) return@Thread
+        val ok = otherWifi(ctx, mine)
+        ctx.getSharedPreferences("evcarhud", Context.MODE_PRIVATE).edit().putInt("wifiSplit", if (ok) 1 else 2).apply()
+        DashcamLog.add(if (ok) "giữ được cả Wi‑Fi chính và Wi‑Fi cam" else "nối cam xong thì Wi‑Fi chính rớt: máy chỉ giữ một Wi‑Fi")
+    }, "wifi-judge").start()
     private fun saved(ctx: Context) = ctx.getSharedPreferences("evcarhud", Context.MODE_PRIVATE).getString("camSsid", null)
 
     // Đã có hình qua Wi‑Fi người dùng tự nối: nhớ tên cam, để lần sau app tự nối riêng mà không chiếm Wi‑Fi của máy

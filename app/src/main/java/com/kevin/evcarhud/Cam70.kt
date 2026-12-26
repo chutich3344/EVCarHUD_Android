@@ -17,6 +17,8 @@ object Cam70 {
     // Tiêu cự 561 px ở khung ngang 1280 (đo từ video 70mai thật ở bản 0.1.237) = góc 97,5°.
     // Để 63° như camera điện thoại thì khoảng cách bị thổi lên gần gấp đôi.
     const val HFOV = 97.5f
+    // Cam 70mai ngước lên khoảng 0,22 rad khi gắn trên kính: app 0.1.237 đo điểm xa nhất của đường ở hàng 1087 / 1620. Dùng tới khi đo được số thật.
+    const val HORIZON = 1087f / 1620f
     @Volatile internal var httpPort = 80
     @Volatile internal var enabled = true   // chỉ bài kiểm thử tắt, để thấy lại lỗi khi thiếu bước đăng ký
 
