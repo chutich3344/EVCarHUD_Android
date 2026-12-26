@@ -74,6 +74,7 @@ object DashcamWifi {
     @Volatile var network: Network? = null
         private set
     private var callback: ConnectivityManager.NetworkCallback? = null
+    @Volatile var before: () -> Unit = {}     // việc cần làm nốt trên Wi‑Fi chính trước khi vào cam
     @Volatile private var denyUntil = 0L      // vừa bị từ chối: 30 giây sau mới tự hỏi lại, khỏi hiện hộp thoại liên tục
 
     private val HINTS = listOf("70mai", "cardv", "dvr", "dash", "cam", "novatek", "viofo", "vietmap", "ddpai",
@@ -151,6 +152,8 @@ object DashcamWifi {
         // Không đọc được tên Wi‑Fi (Vị trí đang tắt) nhưng máy đã ở cùng dải IP với cam: xin mạng riêng lúc này sẽ làm rớt chính Wi‑Fi đó
         val host = try { java.net.URI(url).host } catch (_: Throwable) { null }
         if (host != null && systemSsid(ctx) == null && wifiIps(ctx).any { sameNet(it, host) }) { DashcamLog.add("máy đang cùng mạng với $host, dùng luôn"); return }
+        if (systemSsid(ctx) != null) before()
+        if (network != null) return
         DashcamLog.add("tự nối lại Wi‑Fi cam '$ssid'")
         val pass = p.getString("camPass", DEFAULT_PASS) ?: DEFAULT_PASS
         val latch = CountDownLatch(1)

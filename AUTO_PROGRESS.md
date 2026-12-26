@@ -40,6 +40,8 @@ Completed:
   vào được Wi-Fi là mở ngay. Thời gian thật nằm ở dòng "đổi sang ..." trong nhật ký. CHƯA ĐO với cam thật.
 - Giữ cam mà không chiếm Wi-Fi của máy: khi đã có hình qua Wi-Fi cam nối tay, LANE nhớ tên cam. Đổi Wi-Fi chính sang hotspot thì LANE tự nối cam bằng
   đường riêng (WifiNetworkSpecifier, như "Wi-Fi ẩn" của 0.1.237). Wi-Fi chính còn nằm ở cam thì màn lái nhắc, có nút mở bảng Wi-Fi. Android trên máy thử báo không hỗ trợ hai Wi-Fi, nên LANE thử thật rồi nhớ kết quả (wifiSplit); không được thì chỉ sang điểm phát của điện thoại.
+- Đã thử thật 26/12/2026: OPPO chỉ giữ được một Wi-Fi. Nay nối thẳng điện thoại với box bằng Wi-Fi Direct (BoxDirect.kt): điện thoại lập nhóm, box vào
+  bằng tên và mật khẩu nhận qua mục "direct" lúc còn chung Wi-Fi, rồi nối 192.168.49.1:47620 như cũ. Cần EVLauncher làm phần của box. CHƯA THỬ trên máy thật.
 - Dải đường chĩa lên: chân trời, mép capo, chiều cao camera nay nhớ riêng từng camera (trước dùng chung). Chưa chạy xe thì tạm lấy chân trời theo ô tô
   trong hình (CarHorizon.kt), xe chạy rồi đo theo hướng chuyển động như cũ. Kéo tay thì không bị đổi theo ô tô.
 - Chân trời khởi đầu của 70mai là 67% khung (số app 0.1.237 đo). Ảnh tầng hầm 26/12/2026: đường thật ở khoảng 65%, LANE 2.0.38 vẽ ở 50%.

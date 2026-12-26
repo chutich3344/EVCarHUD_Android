@@ -49,10 +49,8 @@ class LaneUiTest {
         override fun camReady() = ready
         override fun measured() = 5f
         var hogs by mutableStateOf(false)
-        var split = true
         var wifi = 0
         override val camHogsWifi get() = hogs
-        override val canSplitWifi get() = split
         override fun openWifi() { wifi++ }
     }
 

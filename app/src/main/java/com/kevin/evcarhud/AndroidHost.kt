@@ -43,6 +43,7 @@ internal class AndroidHost(private val ctx: Context, private val r: Runner, priv
         val need = ArrayList<String>()
         need += Manifest.permission.CAMERA; need += Manifest.permission.ACCESS_FINE_LOCATION; need += Manifest.permission.ACCESS_COARSE_LOCATION
         if (lanAsk) need += LAN                                            // camera Wi-Fi, box
+        if (Build.VERSION.SDK_INT >= 33) need += Manifest.permission.NEARBY_WIFI_DEVICES     // nối thẳng với box
         if (Build.VERSION.SDK_INT >= 33) need += Manifest.permission.POST_NOTIFICATIONS         // thông báo "LANE đang chạy"
         need.removeAll { granted(it) }
         if (need.isEmpty()) { onAnswer(); done(cam); return }
@@ -112,15 +113,14 @@ internal class AndroidHost(private val ctx: Context, private val r: Runner, priv
     // Đọc lại mỗi vài giây là đủ, hỏi Android ở mỗi lần vẽ thì nặng
     override var camHogsWifi by mutableStateOf(false)
         private set
-    override var canSplitWifi by mutableStateOf(true)
-        private set
-    private val look = object : Runnable { override fun run() { canSplitWifi = !DashcamWifi.splitFails(ctx); camHogsWifi = r.camKind == CamKind.WIFI && DashcamWifi.hogs(ctx); main.postDelayed(this, 3000) } }
+    private val look = object : Runnable { override fun run() { camHogsWifi = r.camKind == CamKind.WIFI && DashcamWifi.hogs(ctx); main.postDelayed(this, 3000) } }
     fun watchWifi(on: Boolean) { main.removeCallbacks(look); if (on) main.post(look) }
     override fun openWifi() = ctx.startActivity(if (Build.VERSION.SDK_INT >= 29) Intent(Settings.Panel.ACTION_WIFI) else Intent(Settings.ACTION_WIFI_SETTINGS))
-    // Màn điểm phát không có tên chính thức: máy nào không mở được thì vào phần mạng chung
-    override fun openHotspot() {
-        for (a in listOf("android.settings.TETHER_SETTINGS", Settings.ACTION_WIRELESS_SETTINGS, Settings.ACTION_SETTINGS))
-            try { ctx.startActivity(Intent(a)); return } catch (_: Exception) {}
+    override fun allowNear() {
+        if (Build.VERSION.SDK_INT < 33) { askPermission {}; return }
+        answer = { if (!r.direct.allowed() && (ctx as? Activity)?.shouldShowRequestPermissionRationale(Manifest.permission.NEARBY_WIFI_DEVICES) == false)
+            ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null))) }
+        ask(arrayOf(Manifest.permission.NEARBY_WIFI_DEVICES))
     }
 
     private var packing = false
@@ -146,6 +146,7 @@ internal class AndroidHost(private val ctx: Context, private val r: Runner, priv
         appendLine("Căn camera: chân trời ${r.horizon}, che capo ${r.hoodCut}, góc nhìn ${r.hfov}, cao ${r.camH} m")
         appendLine("Mạng nội bộ: ${if (lanBlocked) "CHƯA ĐƯỢC PHÉP" else "được phép"}")
         appendLine("Box: ${if (!r.box.on) "tắt" else r.box.error.ifEmpty { if (r.box.connected) "đã nối" else "đang chờ" }}")
+        appendLine("Nối thẳng với box: ${if (r.direct.up) "đang mở" else r.direct.error.ifEmpty { "đóng" }}, box ${if (r.direct.saved) "đã nhớ" else "chưa nhớ"}, quyền ${if (r.direct.allowed()) "có" else "THIẾU"}")
         appendLine("Hai Wi-Fi cùng lúc: ${DashcamWifi.claims(ctx)}. Wi-Fi chính đang ở cam: ${if (camHogsWifi) "có" else "không"}")
         appendLine("Mạng lúc này: ${DashcamLog.networks(ctx)}")
         if (r.lastExit.isNotEmpty()) appendLine("Lần thoát trước: ${r.lastExit}")

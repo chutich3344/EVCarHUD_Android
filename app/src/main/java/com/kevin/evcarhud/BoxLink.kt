@@ -29,6 +29,7 @@ private const val BTAG = "BoxLink"
 // 1. Box nối TCP. Điện thoại gửi "LANE1" + 16 byte ngẫu nhiên. Box trả HMAC-SHA256(mã ghép, "box" + ngẫu nhiên).
 // 2. Đúng mã: 'O' + HMAC(mã ghép, "phone" + ngẫu nhiên). Sai: 'N'. Sai nhiều lần: 'W' (chờ một phút).
 // 3. Điện thoại gửi [loại 1 byte][độ dài 4 byte][nội dung]: 'S' = JSON trạng thái (5 lần/giây), 'P' = ảnh JPEG đã vẽ HUD.
+// Trạng thái có thêm mục "direct" {ssid, pass, ip}: đường nối thẳng (BoxDirect.kt). Box nhớ xong thì gửi 'D', điện thoại thôi gửi lại.
 // 4. Box gửi 'P' = xin một ảnh (chỉ khi ô LANE đang mở, mỗi lần một ảnh nên không dồn trễ), 'A' = còn sống.
 class BoxLink(private val prefs: SharedPreferences, private val port: Int = PORT) {
     companion object {
@@ -63,6 +64,12 @@ class BoxLink(private val prefs: SharedPreferences, private val port: Int = PORT
         private set
     // Vì sao đang không quét (camera tắt, máy nóng...): box hiện đúng câu này
     @Volatile var idleNote: () -> String = { "" }
+    var offer: () -> JSONObject? = { null }        // đường nối thẳng đưa cho box đã đúng mã
+    var onSaved: () -> Unit = {}
+    var onNewCode: () -> Unit = {}
+    @Volatile private var told = false
+    @Volatile var peer = ""                        // địa chỉ của box đang nối
+        private set
     // Ô LANE trên box đang mở: camera điện thoại cần đổi ảnh dày hơn
     val watching: Boolean get() = connected && SystemClock.elapsedRealtime() - askedAt < 2000L
 
@@ -83,7 +90,7 @@ class BoxLink(private val prefs: SharedPreferences, private val port: Int = PORT
 
     fun switch(v: Boolean) { on = v; prefs.edit().putBoolean("boxOn", v).apply(); if (v) start() else { stop(); dropped = false } }
     // Đổi mã: box đang nối phải nhập mã mới
-    fun changeCode() { code = newCode(); prefs.edit().putString("boxCode", code).apply(); closeClient() }
+    fun changeCode() { code = newCode(); prefs.edit().putString("boxCode", code).apply(); onNewCode(); closeClient() }
 
     @Synchronized fun start() {
         if (!on || server != null) return
@@ -183,6 +190,7 @@ class BoxLink(private val prefs: SharedPreferences, private val port: Int = PORT
             if (s.isClosed) return
             closeClient()
             client = c
+            told = false; peer = c.inetAddress?.hostAddress ?: ""
             connected = true; dropped = false
         }
         synchronized(lock) { want = false }
@@ -192,6 +200,7 @@ class BoxLink(private val prefs: SharedPreferences, private val port: Int = PORT
                     val b = input.read()
                     if (b < 0) break
                     if (b == 'P'.code) { askedAt = SystemClock.elapsedRealtime(); synchronized(lock) { want = true } }
+                    if (b == 'D'.code && client === c) { told = true; onSaved() }
                 }
             } catch (_: Exception) {}
             try { c.close() } catch (_: Exception) {}
@@ -230,6 +239,7 @@ class BoxLink(private val prefs: SharedPreferences, private val port: Int = PORT
     private fun stateJson(now: Long): String {
         val s = state
         val o = JSONObject()
+        if (!told) offer()?.let { o.put("direct", it) }
         if (s == null || now - s.at > STALE_MS) return o.put("run", false).put("say", idleNote()).toString()
         o.put("run", true).put("scan", s.scan).put("level", s.level).put("say", s.say).put("limit", s.limit)
         if (!s.dist.isNaN()) o.put("dist", (s.dist * 10).toInt() / 10.0)

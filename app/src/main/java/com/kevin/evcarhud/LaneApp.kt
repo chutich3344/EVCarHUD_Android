@@ -74,9 +74,8 @@ internal interface LaneHost {
     fun camReady(): Boolean                  // đã biết cam nào: đổi nguồn là mở luôn, khỏi hỏi lại
     fun sendLog()                            // gom nhật ký vào một tệp rồi mở Google Drive
     val camHogsWifi: Boolean get() = false     // Wi-Fi chính của máy đang nằm ở cam nên box, hotspot bị rớt
-    val canSplitWifi: Boolean get() = true     // máy nối được hai Wi-Fi cùng lúc
     fun openWifi() {}
-    fun openHotspot() {}
+    fun allowNear() {}
     fun measured(): Float                    // khoảng cách LANE đang đo tới xe trước, NaN nếu không thấy
 }
 
@@ -197,9 +196,12 @@ private fun Drive(r: Runner, host: LaneHost, left: Dp, right: Dp, top: Boolean) 
                     r.view.ai == DriveView.AI_OFF -> SmallNote("LANE không cảnh báo khi AI tắt", left)
                     broken.isNotEmpty() -> SmallNote(broken.joinToString(". "), left)
                     r.box.on && host.lanBlocked -> SmallNote("Android đang chặn gửi sang box", left, false, "Cho phép") { host.fixLan() }
-                    r.box.on && !r.box.connected && r.camKind == CamKind.WIFI && host.camHogsWifi ->
-                        if (host.canSplitWifi) SmallNote("Wi-Fi đang ở cam. Chọn hotspot, LANE tự nối lại cam", left, false, "Đổi Wi-Fi") { host.openWifi() }
-                        else SmallNote("Đã thử: máy chỉ giữ một Wi-Fi. Bật điểm phát cho box bắt vào", left, false, "Điểm phát") { host.openHotspot() }
+                    r.box.on && !r.box.connected && r.camKind == CamKind.WIFI && (host.camHogsWifi || r.box.dropped) -> when {
+                        !r.direct.saved -> SmallNote("Lần đầu: chọn Wi-Fi của box để ghép, LANE tự về lại cam", left, false, "Đổi Wi-Fi") { host.openWifi() }
+                        r.direct.error == BoxDirect.NEED -> SmallNote(BoxDirect.NEED, left, false, "Cho phép") { host.allowNear() }
+                        r.direct.error.isNotEmpty() -> SmallNote(r.direct.error + ", đang thử lại", left)
+                        else -> SmallNote("Đang chờ box nối thẳng vào điện thoại", left)
+                    }
                     r.box.on && r.box.dropped -> SmallNote("Mất kết nối box, đang nối lại", left)
                 }
             }
