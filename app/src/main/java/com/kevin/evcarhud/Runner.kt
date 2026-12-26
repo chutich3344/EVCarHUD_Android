@@ -180,10 +180,14 @@ class Runner(private val ctx: Context) {
     @Volatile private var fish = false
     private fun calKey(k: String) = if (camKind == CamKind.PHONE) k else k + "_" + camKind.name
     private fun loadCal() {
-        horizon = prefs.getFloat(calKey("horizon"), if (camKind == CamKind.WIFI) 0.5f else 0.60f)
         hoodCut = prefs.getFloat(calKey("hoodCut"), HOOD_DEFAULT)
         camH = prefs.getFloat(calKey("camH"), 1.22f)
         calBy = prefs.getInt(calKey("calBy"), CAL_NONE)
+        val is70 = camKind == CamKind.WIFI && Cam70.isPath(try { java.net.URI(streamUrl.trim()).path } catch (_: Exception) { null })
+        // Bản 2.0.36 và 2.0.38 khởi đầu ở giữa khung nên số chưa kéo tay ở hai bản đó không tin được: bỏ một lần
+        if (is70 && calBy == CAL_DRIVE && !prefs.getBoolean("cal70", false)) calBy = CAL_NONE
+        if (is70) prefs.edit().putBoolean("cal70", true).apply()
+        horizon = if (is70 && calBy == CAL_NONE) Cam70.HORIZON else prefs.getFloat(calKey("horizon"), if (camKind == CamKind.WIFI) 0.5f else 0.60f)
         HudRenderer.camH = camH
         hoodSeen = false; cxShift = 0f
         carHorizon.reset()
@@ -1165,6 +1169,7 @@ class Runner(private val ctx: Context) {
                     DashcamWifi.remember(ctx)
                 }
                 fish = d is NetStreamSource && d.is70mai
+                if (fish && !prefs.getBoolean("cal70", false)) loadCal()      // lần đầu biết đây là 70mai (vừa chọn cam xong)
 
                 val frameQ = ArrayBlockingQueue<FrameJob>(2)
                 val inferQ = ArrayBlockingQueue<InferJob>(2)

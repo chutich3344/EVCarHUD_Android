@@ -112,10 +112,16 @@ internal class AndroidHost(private val ctx: Context, private val r: Runner, priv
     // Đọc lại mỗi vài giây là đủ, hỏi Android ở mỗi lần vẽ thì nặng
     override var camHogsWifi by mutableStateOf(false)
         private set
-    override val canSplitWifi by lazy { DashcamWifi.canSplit(ctx) }
-    private val look = object : Runnable { override fun run() { camHogsWifi = r.camKind == CamKind.WIFI && DashcamWifi.hogs(ctx); main.postDelayed(this, 3000) } }
+    override var canSplitWifi by mutableStateOf(true)
+        private set
+    private val look = object : Runnable { override fun run() { canSplitWifi = !DashcamWifi.splitFails(ctx); camHogsWifi = r.camKind == CamKind.WIFI && DashcamWifi.hogs(ctx); main.postDelayed(this, 3000) } }
     fun watchWifi(on: Boolean) { main.removeCallbacks(look); if (on) main.post(look) }
     override fun openWifi() = ctx.startActivity(if (Build.VERSION.SDK_INT >= 29) Intent(Settings.Panel.ACTION_WIFI) else Intent(Settings.ACTION_WIFI_SETTINGS))
+    // Màn điểm phát không có tên chính thức: máy nào không mở được thì vào phần mạng chung
+    override fun openHotspot() {
+        for (a in listOf("android.settings.TETHER_SETTINGS", Settings.ACTION_WIRELESS_SETTINGS, Settings.ACTION_SETTINGS))
+            try { ctx.startActivity(Intent(a)); return } catch (_: Exception) {}
+    }
 
     private var packing = false
     override fun sendLog() {
@@ -140,7 +146,7 @@ internal class AndroidHost(private val ctx: Context, private val r: Runner, priv
         appendLine("Căn camera: chân trời ${r.horizon}, che capo ${r.hoodCut}, góc nhìn ${r.hfov}, cao ${r.camH} m")
         appendLine("Mạng nội bộ: ${if (lanBlocked) "CHƯA ĐƯỢC PHÉP" else "được phép"}")
         appendLine("Box: ${if (!r.box.on) "tắt" else r.box.error.ifEmpty { if (r.box.connected) "đã nối" else "đang chờ" }}")
-        appendLine("Hai Wi-Fi cùng lúc: ${if (canSplitWifi) "máy báo được" else "máy báo KHÔNG"}. Wi-Fi chính đang ở cam: ${if (camHogsWifi) "có" else "không"}")
+        appendLine("Hai Wi-Fi cùng lúc: ${DashcamWifi.claims(ctx)}. Wi-Fi chính đang ở cam: ${if (camHogsWifi) "có" else "không"}")
         appendLine("Mạng lúc này: ${DashcamLog.networks(ctx)}")
         if (r.lastExit.isNotEmpty()) appendLine("Lần thoát trước: ${r.lastExit}")
     }

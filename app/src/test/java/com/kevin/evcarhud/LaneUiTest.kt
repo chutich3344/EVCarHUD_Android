@@ -92,13 +92,25 @@ class LaneUiTest {
         assertEquals(CamKind.PHONE, r.camKind)
         assertEquals(0.42f, r.horizon, 0f)
         r.selectCamKind(CamKind.WIFI)
-        assertEquals(0.5f, r.horizon, 0f); assertEquals(1.22f, r.camH, 0f); assertEquals(1.22f, HudRenderer.camH, 0f)
+        assertEquals("cam 70mai khởi đầu ở số app cũ đo được", 0.671f, r.horizon, 0.001f); assertEquals(1.22f, r.camH, 0f); assertEquals(1.22f, HudRenderer.camH, 0f)
         r.horizon = 0.66f; r.horizonByHand()
         r.selectCamKind(CamKind.PHONE)
         assertEquals(0.42f, r.horizon, 0f); assertEquals(1.4f, r.camH, 0f); assertEquals(0.2f, r.hoodCut, 0f)
         r.selectCamKind(CamKind.WIFI)
         assertEquals(0.66f, r.horizon, 0f)
         assertEquals(0.66f, Runner(ctx).horizon, 0f)
+    }
+
+    // Bản 2.0.38 khởi đầu ở giữa khung: cập nhật xong phải về số đúng, trừ số người lái đã kéo tay
+    @Test fun wrongStartOf70maiIsReplacedOnce() {
+        val ctx = RuntimeEnvironment.getApplication(); val p = ctx.getSharedPreferences("evcarhud", 0)
+        fun open(by: Int) = Runner(ctx.also { p.edit().clear().putInt("tidy", 1).putInt("camKind", CamKind.WIFI.ordinal).putString("streamUrl", "rtsp://192.168.0.1:554/livestream/12")
+            .putFloat("horizon_WIFI", 0.5f).putInt("calBy_WIFI", by).commit() })
+        assertEquals(0.671f, open(0).horizon, 0.001f)
+        assertEquals(0.671f, open(1).horizon, 0.001f)
+        assertEquals(0.5f, open(2).horizon, 0f)
+        p.edit().putInt("calBy_WIFI", 1).putFloat("horizon_WIFI", 0.65f).commit()
+        assertEquals("đo sau này thì giữ", 0.65f, Runner(ctx).horizon, 0f)
     }
 
     @Test fun settingsChangeTheRealValues() {

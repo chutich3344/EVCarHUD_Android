@@ -39,9 +39,10 @@ Completed:
 - Đổi sang cam hành trình nhanh hơn: cam đã nối thì bấm một cái là mở, 70mai không dò cổng và không mở thử hai lần, nối Wi-Fi song song lúc tắt nguồn cũ,
   vào được Wi-Fi là mở ngay. Thời gian thật nằm ở dòng "đổi sang ..." trong nhật ký. CHƯA ĐO với cam thật.
 - Giữ cam mà không chiếm Wi-Fi của máy: khi đã có hình qua Wi-Fi cam nối tay, LANE nhớ tên cam. Đổi Wi-Fi chính sang hotspot thì LANE tự nối cam bằng
-  đường riêng (WifiNetworkSpecifier, như "Wi-Fi ẩn" của 0.1.237). Wi-Fi chính còn nằm ở cam thì màn lái nhắc, có nút mở bảng Wi-Fi. Cần máy hỗ trợ hai Wi-Fi. CHƯA THỬ trên máy thật.
+  đường riêng (WifiNetworkSpecifier, như "Wi-Fi ẩn" của 0.1.237). Wi-Fi chính còn nằm ở cam thì màn lái nhắc, có nút mở bảng Wi-Fi. Android trên máy thử báo không hỗ trợ hai Wi-Fi, nên LANE thử thật rồi nhớ kết quả (wifiSplit); không được thì chỉ sang điểm phát của điện thoại.
 - Dải đường chĩa lên: chân trời, mép capo, chiều cao camera nay nhớ riêng từng camera (trước dùng chung). Chưa chạy xe thì tạm lấy chân trời theo ô tô
   trong hình (CarHorizon.kt), xe chạy rồi đo theo hướng chuyển động như cũ. Kéo tay thì không bị đổi theo ô tô.
+- Chân trời khởi đầu của 70mai là 67% khung (số app 0.1.237 đo). Ảnh tầng hầm 26/12/2026: đường thật ở khoảng 65%, LANE 2.0.38 vẽ ở 50%.
 - Hình cam 70mai tính theo ống kính mắt cá (như 0.1.237) cho dải đường, số mét và ảnh đưa vào comma.ai. CHƯA THỬ trên xe.
 - Nối với box (EVLauncher) khi điện thoại giữ hai Wi-Fi: BoxNet.kt chọn đúng mạng của box để trả lời, gửi lỗi một lần không còn làm chết luồng nghe,
   giữ MulticastLock để Android không lọc lời gọi của box. Nhật ký ghi thêm "box hỏi / đã nối / ngắt / sai mã". CHƯA THỬ trên xe.
