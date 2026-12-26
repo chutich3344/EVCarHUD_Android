@@ -30,6 +30,7 @@ private class FakeCam70 {
     @Volatile var regAt = 0L
     @Volatile var sent = 0
     @Volatile var open = true
+    @Volatile var refuse = false       // cam từ chối đăng ký
     private fun ok() = System.currentTimeMillis() - regAt < 6000
 
     init {
@@ -45,6 +46,7 @@ private class FakeCam70 {
 
     private fun web(s: Socket) {
         val q = head(s).lineSequence().first()
+        if (refuse) { s.getOutputStream().write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); return }
         Regex("client\\.cgi\\?&-operation=register&-ip=([\\d.]+) ").find(q)?.let { registers += it.groupValues[1]; regAt = System.currentTimeMillis() }
         s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".toByteArray())
     }
@@ -113,7 +115,7 @@ class Cam70Test {
     }
 
     @Test fun refusedRegisterIsNamedInTheError() {
-        cam.http.close()
+        cam.refuse = true       // đóng cổng thì đôi khi vẫn lọt một kết nối, bài kiểm lúc đạt lúc không
         val s = source()
         try { s.open(); fail("phải lỗi") } catch (e: IllegalStateException) {
             assertTrue(e.message, e.message!!.startsWith("Camera 70mai chưa nhận đăng ký"))

@@ -197,7 +197,7 @@ private fun Drive(r: Runner, host: LaneHost, left: Dp, right: Dp, top: Boolean) 
                     broken.isNotEmpty() -> SmallNote(broken.joinToString(". "), left)
                     r.box.on && host.lanBlocked -> SmallNote("Android đang chặn gửi sang box", left, false, "Cho phép") { host.fixLan() }
                     r.box.on && !r.box.connected && r.camKind == CamKind.WIFI && host.camHogsWifi ->
-                        if (host.canSplitWifi) SmallNote("Wi-Fi máy đang nằm ở cam. Chọn lại hotspot, LANE tự giữ cam", left, false, "Đổi Wi-Fi") { host.openWifi() }
+                        if (host.canSplitWifi) SmallNote("Wi-Fi đang ở cam. Chọn hotspot, LANE tự nối lại cam", left, false, "Đổi Wi-Fi") { host.openWifi() }
                         else SmallNote("Máy này chỉ giữ được một Wi-Fi. Bật điểm phát trên điện thoại cho box", left)
                     r.box.on && r.box.dropped -> SmallNote("Mất kết nối box, đang nối lại", left)
                 }
