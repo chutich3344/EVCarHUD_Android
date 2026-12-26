@@ -14,6 +14,7 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -30,7 +31,11 @@ private const val BTAG = "BoxLink"
 // 2. Đúng mã: 'O' + HMAC(mã ghép, "phone" + ngẫu nhiên). Sai: 'N'. Sai nhiều lần: 'W' (chờ một phút).
 // 3. Điện thoại gửi [loại 1 byte][độ dài 4 byte][nội dung]: 'S' = JSON trạng thái (5 lần/giây), 'P' = ảnh JPEG đã vẽ HUD.
 // 4. Box gửi 'P' = xin một ảnh (chỉ khi ô LANE đang mở, mỗi lần một ảnh nên không dồn trễ), 'A' = còn sống.
-class BoxLink(private val prefs: SharedPreferences, private val port: Int = PORT) {
+// paths: các mạng của điện thoại cùng dải địa chỉ với box (điện thoại có thể đang giữ Wi‑Fi xe, Wi‑Fi camera và 5G cùng lúc).
+// hear: giữ cho Android đừng lọc bỏ lời gọi chung của box trong lúc đang chờ.
+class BoxLink(private val prefs: SharedPreferences, private val port: Int = PORT,
+              private val paths: (InetAddress) -> List<(DatagramSocket) -> Unit> = { emptyList() },
+              private val hear: (Boolean) -> Unit = {}) {
     companion object {
         const val PORT = 47620
         val HELLO = "LANE1".toByteArray()
@@ -94,6 +99,7 @@ class BoxLink(private val prefs: SharedPreferences, private val port: Int = PORT
         } catch (e: Exception) { try { s.close() } catch (_: Exception) {}; error = "Không mở được cổng $port"; Log.w(BTAG, error, e); return }
         error = ""
         server = s
+        hear(true)
         Thread({
             while (!s.isClosed) {
                 val c = try { s.accept() } catch (_: Exception) { break }
@@ -110,14 +116,26 @@ class BoxLink(private val prefs: SharedPreferences, private val port: Int = PORT
                     while (!s.isClosed) {
                         p.length = 32
                         u.receive(p)
-                        if (String(p.data, 0, p.length) == "LANE?") u.send(DatagramPacket("LANE!".toByteArray(), 5, p.socketAddress))
+                        if (String(p.data, 0, p.length) == "LANE?") answer(p)
                     }
                 }
             } catch (e: Exception) { if (!s.isClosed) Log.w(BTAG, "không nghe được lời tìm", e) }
         }, "box-find").start()
     }
 
+    // Trả lời qua đúng mạng của box. Hai Wi‑Fi trùng dải địa chỉ thì trả lời qua cả hai.
+    // Lỗi gửi (mạng vừa đổi) chỉ bỏ câu trả lời này: box hỏi lại sau, không được làm chết luồng nghe.
+    private fun answer(q: DatagramPacket) {
+        val who = q.address
+        if (who.hostAddress != asked) { asked = who.hostAddress; DashcamLog.add("box hỏi từ $asked") }
+        for (way in paths(who).ifEmpty { listOf<(DatagramSocket) -> Unit>({}) })
+            try { DatagramSocket().use { way(it); it.send(DatagramPacket("LANE!".toByteArray(), 5, q.socketAddress)) } }
+            catch (e: Exception) { DashcamLog.add("không trả lời được box $asked: ${e.message}") }
+    }
+    private var asked: String? = null
+
     @Synchronized fun stop() {
+        if (server != null) hear(false)
         try { server?.close() } catch (_: Exception) {}
         server = null
         finder?.close()
@@ -165,7 +183,7 @@ class BoxLink(private val prefs: SharedPreferences, private val port: Int = PORT
                     if (it) fails = 0 else if (++fails >= TRIES) { fails = 0; lockUntil = now + LOCK_MS }
                 }
             }
-            if (!ok) { out.write('N'.code); out.flush(); c.close(); return }
+            if (!ok) { DashcamLog.add("box nhập sai mã ghép"); out.write('N'.code); out.flush(); c.close(); return }
             out.write('O'.code); out.write(proof(key, "phone", nonce)); out.flush()
             serve(s, c, input, out)
         } catch (e: Exception) {
@@ -182,6 +200,7 @@ class BoxLink(private val prefs: SharedPreferences, private val port: Int = PORT
             closeClient()
             client = c
             connected = true; dropped = false
+            DashcamLog.add("box đã nối từ ${c.inetAddress?.hostAddress}")
         }
         synchronized(lock) { want = false }
         Thread({
@@ -221,7 +240,7 @@ class BoxLink(private val prefs: SharedPreferences, private val port: Int = PORT
                 }
             }
         } finally {
-            synchronized(this) { if (client === c) { client = null; connected = false; dropped = on } }
+            synchronized(this) { if (client === c) { client = null; connected = false; dropped = on; DashcamLog.add("box ngắt") } }
         }
     }
 

@@ -43,6 +43,8 @@ Completed:
 - Dải đường chĩa lên: chân trời, mép capo, chiều cao camera nay nhớ riêng từng camera (trước dùng chung). Chưa chạy xe thì tạm lấy chân trời theo ô tô
   trong hình (CarHorizon.kt), xe chạy rồi đo theo hướng chuyển động như cũ. Kéo tay thì không bị đổi theo ô tô.
 - Hình cam 70mai tính theo ống kính mắt cá (như 0.1.237) cho dải đường, số mét và ảnh đưa vào comma.ai. CHƯA THỬ trên xe.
+- Nối với box (EVLauncher) khi điện thoại giữ hai Wi-Fi: BoxNet.kt chọn đúng mạng của box để trả lời, gửi lỗi một lần không còn làm chết luồng nghe,
+  giữ MulticastLock để Android không lọc lời gọi của box. Nhật ký ghi thêm "box hỏi / đã nối / ngắt / sai mã". CHƯA THỬ trên xe.
 
 Pending:
 - Thử trên xe: nhiệt độ máy với comma.ai mới (nặng hơn bản cũ khi chạy CPU), màu đèn ở Việt Nam, xe máy đông. CHƯA THỬ.

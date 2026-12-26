@@ -11,6 +11,8 @@
     <!-- Tự nối Wi‑Fi camera hành trình (DashcamScan.kt) -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <!-- Nghe được lời box gọi tìm điện thoại -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- WifiLock: tắt chế độ Wi‑Fi tiết kiệm pin khi đang nhận hình camera hành trình -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
