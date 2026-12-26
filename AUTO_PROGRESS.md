@@ -38,6 +38,11 @@ Completed:
 - Nhật ký: LogShare.kt gom tóm tắt, nhật ký cam (camlog.txt, còn cả khi app bị đóng), nhiệt, cảnh báo và ảnh vào một zip, mở thẳng Google Drive để lưu.
 - Đổi sang cam hành trình nhanh hơn: cam đã nối thì bấm một cái là mở, 70mai không dò cổng và không mở thử hai lần, nối Wi-Fi song song lúc tắt nguồn cũ,
   vào được Wi-Fi là mở ngay. Thời gian thật nằm ở dòng "đổi sang ..." trong nhật ký. CHƯA ĐO với cam thật.
+- Giữ cam mà không chiếm Wi-Fi của máy: khi đã có hình qua Wi-Fi cam nối tay, LANE nhớ tên cam. Đổi Wi-Fi chính sang hotspot thì LANE tự nối cam bằng
+  đường riêng (WifiNetworkSpecifier, như "Wi-Fi ẩn" của 0.1.237). Wi-Fi chính còn nằm ở cam thì màn lái nhắc, có nút mở bảng Wi-Fi. Cần máy hỗ trợ hai Wi-Fi. CHƯA THỬ trên máy thật.
+- Dải đường chĩa lên: chân trời, mép capo, chiều cao camera nay nhớ riêng từng camera (trước dùng chung). Chưa chạy xe thì tạm lấy chân trời theo ô tô
+  trong hình (CarHorizon.kt), xe chạy rồi đo theo hướng chuyển động như cũ. Kéo tay thì không bị đổi theo ô tô.
+- Hình cam 70mai tính theo ống kính mắt cá (như 0.1.237) cho dải đường, số mét và ảnh đưa vào comma.ai. CHƯA THỬ trên xe.
 
 Pending:
 - Thử trên xe: nhiệt độ máy với comma.ai mới (nặng hơn bản cũ khi chạy CPU), màu đèn ở Việt Nam, xe máy đông. CHƯA THỬ.

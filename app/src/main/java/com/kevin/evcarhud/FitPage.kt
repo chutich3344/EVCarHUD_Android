@@ -107,7 +107,7 @@ internal fun FitPage(r: Runner, imgTop: Float, imgH: Float, left: Dp, right: Dp,
         Wires(hor, yHor, if (held == "hor") Amber else if (fit?.hor == 1f) Lock else Sky)
         Wires(hood, yHood, if (held == "hood") Amber else if (fit?.hood == 1f) Lock else Color.White)
         Handle("Chân trời", (horA * 100).roundToInt(), yHor, right, Sky, held == "hor", fit?.hor == 1f, HOR_MIN..HOR_MAX, r.horizon,
-            { held = if (it) "hor" else ""; if (it) r.stopFit(undo = false) else r.savePrefs() },
+            { held = if (it) "hor" else ""; if (it) r.stopFit(undo = false) else r.horizonByHand() },
             { dy, x -> hor.x = x; r.horizon = (r.horizon + dy / imgH).coerceIn(HOR_MIN, HOR_MAX) })
         Handle("Mép capo", (hoodA * 100).roundToInt(), yHood, right, Color.White, held == "hood", fit?.hood == 1f, HOOD_MIN..HOOD_MAX, r.hoodCut,
             { held = if (it) "hood" else ""; if (it) { r.stopFit(undo = false); r.hoodAuto = false } else r.savePrefs() },

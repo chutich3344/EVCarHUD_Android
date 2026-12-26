@@ -109,6 +109,14 @@ internal class AndroidHost(private val ctx: Context, private val r: Runner, priv
     // Đã từng nối cam, hoặc điện thoại đang ở cùng mạng với cam
     override fun camReady() = lastCam != null || Cam70.hostOf(r.streamUrl)?.let { h -> DashcamWifi.wifiIps(ctx).any { DashcamWifi.sameNet(it, h) } } == true
 
+    // Đọc lại mỗi vài giây là đủ, hỏi Android ở mỗi lần vẽ thì nặng
+    override var camHogsWifi by mutableStateOf(false)
+        private set
+    override val canSplitWifi by lazy { DashcamWifi.canSplit(ctx) }
+    private val look = object : Runnable { override fun run() { camHogsWifi = r.camKind == CamKind.WIFI && DashcamWifi.hogs(ctx); main.postDelayed(this, 3000) } }
+    fun watchWifi(on: Boolean) { main.removeCallbacks(look); if (on) main.post(look) }
+    override fun openWifi() = ctx.startActivity(if (Build.VERSION.SDK_INT >= 29) Intent(Settings.Panel.ACTION_WIFI) else Intent(Settings.ACTION_WIFI_SETTINGS))
+
     private var packing = false
     override fun sendLog() {
         if (packing) return
@@ -132,6 +140,7 @@ internal class AndroidHost(private val ctx: Context, private val r: Runner, priv
         appendLine("Căn camera: chân trời ${r.horizon}, che capo ${r.hoodCut}, góc nhìn ${r.hfov}, cao ${r.camH} m")
         appendLine("Mạng nội bộ: ${if (lanBlocked) "CHƯA ĐƯỢC PHÉP" else "được phép"}")
         appendLine("Box: ${if (!r.box.on) "tắt" else r.box.error.ifEmpty { if (r.box.connected) "đã nối" else "đang chờ" }}")
+        appendLine("Hai Wi-Fi cùng lúc: ${if (canSplitWifi) "máy báo được" else "máy báo KHÔNG"}. Wi-Fi chính đang ở cam: ${if (camHogsWifi) "có" else "không"}")
         appendLine("Mạng lúc này: ${DashcamLog.networks(ctx)}")
         if (r.lastExit.isNotEmpty()) appendLine("Lần thoát trước: ${r.lastExit}")
     }

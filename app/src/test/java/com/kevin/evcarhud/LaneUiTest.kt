@@ -48,6 +48,12 @@ class LaneUiTest {
         var ready = false
         override fun camReady() = ready
         override fun measured() = 5f
+        var hogs by mutableStateOf(false)
+        var split = true
+        var wifi = 0
+        override val camHogsWifi get() = hogs
+        override val canSplitWifi get() = split
+        override fun openWifi() { wifi++ }
     }
 
     private fun open(first: Boolean = false): Pair<Runner, Host> {
@@ -76,6 +82,23 @@ class LaneUiTest {
         ui.waitForIdle()
         assertFalse(h.blocked)
         ui.onNodeWithText("Đang mở camera").assertIsDisplayed()
+    }
+
+    // Căn của camera điện thoại không được dính sang cam hành trình
+    @Test fun eachCameraKeepsItsOwnLines() {
+        val ctx = RuntimeEnvironment.getApplication()
+        ctx.getSharedPreferences("evcarhud", 0).edit().clear().putFloat("horizon", 0.42f).putFloat("camH", 1.4f).putFloat("hoodCut", 0.2f).commit()
+        val r = Runner(ctx)
+        assertEquals(CamKind.PHONE, r.camKind)
+        assertEquals(0.42f, r.horizon, 0f)
+        r.selectCamKind(CamKind.WIFI)
+        assertEquals(0.5f, r.horizon, 0f); assertEquals(1.22f, r.camH, 0f); assertEquals(1.22f, HudRenderer.camH, 0f)
+        r.horizon = 0.66f; r.horizonByHand()
+        r.selectCamKind(CamKind.PHONE)
+        assertEquals(0.42f, r.horizon, 0f); assertEquals(1.4f, r.camH, 0f); assertEquals(0.2f, r.hoodCut, 0f)
+        r.selectCamKind(CamKind.WIFI)
+        assertEquals(0.66f, r.horizon, 0f)
+        assertEquals(0.66f, Runner(ctx).horizon, 0f)
     }
 
     @Test fun settingsChangeTheRealValues() {

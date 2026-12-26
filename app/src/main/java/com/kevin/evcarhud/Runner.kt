@@ -31,6 +31,9 @@ import kotlin.math.tan
 
 private const val TAG = "ModelInfo"
 private const val RETRY_MS = 750L
+private const val CAL_NONE = 0      // chân trời chưa đo
+private const val CAL_DRIVE = 1     // đo bằng hướng chuyển động khi xe chạy
+private const val CAL_HAND = 2      // người lái kéo tay
 private const val WIFI_WAIT_MS = 8_000L  // vừa vào Wi‑Fi cam là mở hình ngay, khỏi đợi lượt thử lại
 internal const val DW = 1024             // độ rộng ảnh hiển thị (≈ độ rộng thật trên màn hình điện thoại)
 private const val REFLECT_CONV_MS = 250L  // chế độ phản chiếu: đổi ảnh camera sang RGB 4 lần/giây
@@ -170,6 +173,34 @@ class Runner(private val ctx: Context) {
     var hoodAuto by mutableStateOf(prefs.getBoolean("hoodAuto", true))
     private val hoodFinder = HoodFinder()
     private var hoodSeen = false
+    // Mỗi camera gắn một chỗ, ngước một kiểu: chân trời, mép capo, chiều cao nhớ riêng từng camera.
+    // Trước đây dùng chung nên số căn của camera điện thoại làm dải đường của cam hành trình chĩa lên trời.
+    private var calBy = CAL_NONE
+    private val carHorizon = CarHorizon()
+    @Volatile private var fish = false
+    private fun calKey(k: String) = if (camKind == CamKind.PHONE) k else k + "_" + camKind.name
+    private fun loadCal() {
+        horizon = prefs.getFloat(calKey("horizon"), if (camKind == CamKind.WIFI) 0.5f else 0.60f)
+        hoodCut = prefs.getFloat(calKey("hoodCut"), HOOD_DEFAULT)
+        camH = prefs.getFloat(calKey("camH"), 1.22f)
+        calBy = prefs.getInt(calKey("calBy"), CAL_NONE)
+        HudRenderer.camH = camH
+        hoodSeen = false; cxShift = 0f
+        carHorizon.reset()
+    }
+    fun horizonByHand() { calBy = CAL_HAND; savePrefs() }
+    // Chưa đo được bằng hướng chuyển động thì tạm lấy theo các ô tô trong hình. Đã đo rồi mà lệch hẳn (cam bị đẩy lệch) thì đo lại từ đầu.
+    private fun horizonFromCars(dets: List<Detection>, w: Int, h: Int) {
+        if (calBy == CAL_HAND || fitOn || !autoCal) return
+        val g = carHorizon.feed(dets, w, h, h * (1f - hoodCut), camH) ?: return
+        val v = (g.row / h).coerceIn(0.3f, 0.8f)
+        val off = abs(v - horizon)
+        if (if (calBy == CAL_NONE) off < 0.03f else off < 0.12f || g.cars < 3) return
+        DashcamLog.add("chân trời theo ${g.cars} ô tô: ${(horizon * 100).roundToInt()}% -> ${(v * 100).roundToInt()}%")
+        horizon = v
+        calBy = CAL_NONE
+        savePrefs()
+    }
     var camKind by mutableStateOf(CamKind.values().getOrNull(prefs.getInt("camKind", 0)) ?: CamKind.PHONE)
     var streamUrl by mutableStateOf(prefs.getString("streamUrl", STREAM_DEFAULT) ?: STREAM_DEFAULT)
     // Chế độ đường: Trong phố / Cao tốc / Mưa (HudRenderer.MODE_*); hiện ở dòng 3 bên trái HUD
@@ -256,10 +287,11 @@ class Runner(private val ctx: Context) {
     @Synchronized fun stopFit(undo: Boolean) {
         val o = fitOld
         val done = fit?.done == true
+        val fitDoneHor = fitHor
         fitOn = false; fitHor = false; fitHood = false; fit = null; fitOld = null
         if (o == null) return
         if (undo) { horizon = o.horizon; hoodCut = o.hoodCut; cxShift = o.shift; hoodAuto = o.hoodAuto; autoCal = o.autoCal }
-        else if (done) { hoodAuto = true; autoCal = true }
+        else if (done) { hoodAuto = true; autoCal = true; if (fitDoneHor) calBy = CAL_DRIVE }
         savePrefs()
     }
 
@@ -279,11 +311,11 @@ class Runner(private val ctx: Context) {
     private val alertLog = AlertLog(ctx)
     val thermalLog = ThermalLog(ctx)
     fun savePrefs() {
-        prefs.edit().putFloat("hoodCut", hoodCut).putBoolean("hoodAuto", hoodAuto).putInt("camKind", camKind.ordinal).putString("streamUrl", streamUrl)
+        prefs.edit().putFloat(calKey("hoodCut"), hoodCut).putInt(calKey("calBy"), calBy).putBoolean("hoodAuto", hoodAuto).putInt("camKind", camKind.ordinal).putString("streamUrl", streamUrl)
             .putBoolean("alertLog", logOn)
-            .putInt("roadMode", roadMode).putBoolean("autoCal", autoCal).putFloat("horizon", horizon)
+            .putInt("roadMode", roadMode).putBoolean("autoCal", autoCal).putFloat(calKey("horizon"), horizon)
             .putInt("alertSound", alertSound)
-            .putFloat("camH", camH).putBoolean("reflect", reflect)
+            .putFloat(calKey("camH"), camH).putBoolean("reflect", reflect)
             .putFloat("coolTarget", coolTarget).putBoolean("gpuPreview", gpuPreview).putBoolean("cooler", cooler).putBoolean("ecoMode", ecoMode).putBoolean("commaOn", commaOn).putBoolean("commaSmall", commaSmall)
             .putBoolean("dimStill", dimStill).putBoolean("mute", mute).putFloat("beepVolume", beepVolume).apply()
         HudRenderer.camH = camH
@@ -294,7 +326,7 @@ class Runner(private val ctx: Context) {
     val gps = LocationFallback(ctx)           // tốc độ GPS: chỉ dùng để tính cảnh báo, không hiện lên màn hình
 
     init {
-        HudRenderer.camH = camH
+        loadCal()
         box.idleNote = { if (coolPause) "Điện thoại quá nóng, LANE tạm dừng" else if (running) status else "Camera trên LANE đang tắt" }
         box.start()
         HudRenderer.reflect = reflect
@@ -384,7 +416,9 @@ class Runner(private val ctx: Context) {
     // Đổi nguồn camera; đang chạy camera thì mở lại bằng nguồn mới
     fun selectCamKind(k: CamKind) {
         if (k == camKind) return
+        savePrefs()              // số căn của camera cũ
         camKind = k
+        loadCal()
         savePrefs()
         switchedAt = SystemClock.elapsedRealtime()
         if (running && useCamera) { running = false; startCamera() }
@@ -475,8 +509,14 @@ class Runner(private val ctx: Context) {
                         val useComma = commaOn && eng != null && !commaDead
                         val input = if (useComma) ByteArray(Preprocess.INPUT_SIZE) else NO_INPUT
                         if (useComma) {
-                            warper.warp(yuv, fSrc, cx, cy, 910f, 47.6f, input, 0)
-                            warper.warp(yuv, fSrc, cx, cy, 455f, 151.8f, input, Preprocess.STREAM)
+                            if (fish) {
+                                val lens = Cam(fSrc, cx, cy, 1f, true, w, h)
+                                warper.warpFish(yuv, lens, 910f, 47.6f, input, 0)
+                                warper.warpFish(yuv, lens, 455f, 151.8f, input, Preprocess.STREAM)
+                            } else {
+                                warper.warp(yuv, fSrc, cx, cy, 910f, 47.6f, input, 0)
+                                warper.warp(yuv, fSrc, cx, cy, 455f, 151.8f, input, Preprocess.STREAM)
+                            }
                         }
 
                         // Đang có nguy cơ: YOLO nhìn 10 lần/giây trong vài giây để đo tốc độ áp sát nhanh và chắc hơn
@@ -676,6 +716,7 @@ class Runner(private val ctx: Context) {
                         val s0 = SystemClock.elapsedRealtime()
                         try {
                             dets = tracker.update(det.detect(yi.buf, yi.lb, job.w, job.h), job.ptsUs)
+                            if (useCamera) horizonFromCars(dets, job.w, job.h)
                         } catch (t: Throwable) {
                             Log.w(TAG, "YOLO lỗi, tắt", t)
                             yoloError = t.message ?: t.javaClass.simpleName
@@ -716,7 +757,8 @@ class Runner(private val ctx: Context) {
                         if (calN >= CAL_MIN_N) {
                             horizon = (horizon + CAL_DAMP * AUTO_SIGN * job.fSrc * (calDz / calN) / job.h).coerceIn(0.3f, 0.8f)
                             cxShift = (cxShift + CAL_DAMP * AUTO_SIGN * job.fSrc * (calDy / calN) / job.w).coerceIn(-0.15f, 0.15f)
-                            prefs.edit().putFloat("horizon", horizon).apply()   // nhớ cho lần chạy sau
+                            if (calBy == CAL_NONE) calBy = CAL_DRIVE
+                            prefs.edit().putFloat(calKey("horizon"), horizon).putInt(calKey("calBy"), calBy).apply()   // nhớ cho lần chạy sau
                             calDz = 0f; calDy = 0f; calN = 0; calT0 = nowC
                             if (fitOn) { fitHor = true; showFit { it.copy(hor = 1f) } }
                         } else if (nowC - calT0 >= 4 * CAL_WIN_MS) { calDz = 0f; calDy = 0f; calN = 0; calT0 = nowC }   // quá lâu không đủ mẫu (kẹt xe, cua): làm lại
@@ -796,7 +838,7 @@ class Runner(private val ctx: Context) {
             var road: Picture? = null     // dải đường, chưa có chữ
             var pic: Picture? = null      // cho màn điện thoại
             if (r != null) {
-                val cam = Cam(job.fSrc, job.cx, job.cy, DW / job.w.toFloat())
+                val cam = Cam(job.fSrc, job.cx, job.cy, DW / job.w.toFloat(), fish, job.w, job.h)
                 // Camera thật: ưu tiên tốc độ GPS
                 val spd = if (live) (gps.speedKmh() ?: r.speedKmh) else r.speedKmh
                 // Ảnh gốc (chưa vẽ HUD) cho ảnh cảnh báo và ảnh huấn luyện
@@ -1117,7 +1159,11 @@ class Runner(private val ctx: Context) {
                 curSrc = d
                 d.open()
                 if (d is CameraSource && d.hfovDeg > 0f) hfov = d.hfovDeg.coerceIn(20f, 140f)
-                if (d is NetStreamSource) hfov = if (d.is70mai) Cam70.HFOV else hfov
+                if (d is NetStreamSource) {
+                    hfov = if (d.is70mai) Cam70.HFOV else hfov
+                    DashcamWifi.remember(ctx)
+                }
+                fish = d is NetStreamSource && d.is70mai
 
                 val frameQ = ArrayBlockingQueue<FrameJob>(2)
                 val inferQ = ArrayBlockingQueue<InferJob>(2)

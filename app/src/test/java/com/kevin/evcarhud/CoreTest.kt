@@ -226,6 +226,56 @@ class CoreTest {
         assertTrue(t.update(emptyList(), 700_000L).isEmpty())
     }
 
+    // Cam 70mai trên xe thật ngước khoảng 12 độ: chân trời nằm ở 65% khung. Xe cao 1,58 m, máy cao 1,22 m.
+    private val fish = Cam(561f, 640f, 0.655f * 720f, 1f, true, 1280, 720)
+    private fun fishCar(d: Float, off: Float, id: Int, cls: Int = 2): Detection {
+        val p = FloatArray(2); val q = FloatArray(2)
+        fish.toPixel(d, off - 0.9f, 1.22f, p); fish.toPixel(d, off + 0.9f, 1.22f - 1.58f, q)
+        return Detection(cls, 0.9f, p[0], q[1], q[0], p[1], id, 0f, 0f)
+    }
+
+    @Test fun parkedCarsGiveTheHorizon() {
+        val c = CarHorizon()
+        var g: CarHorizon.Guess? = null
+        for (i in 0 until 60) { g = c.feed(listOf(fishCar(9f, -2.5f, 1), fishCar(14f, 1f, 2), fishCar(18f, 4f, 3)), 1280, 720, 700f, 1.22f); if (g != null) break }
+        assertEquals(0.655f, g!!.row / 720f, 0.015f)
+        assertEquals(3, g.cars)
+        c.reset()
+        for (i in 0 until 60) assertEquals("xe máy không dùng để đo", null, c.feed(listOf(fishCar(9f, 0f, 1, cls = 3)), 1280, 720, 700f, 1.22f))
+    }
+
+    @Test fun fisheyePointsComeBack() {
+        val p = FloatArray(2)
+        for (d in listOf(4f, 10f, 40f)) for (y in listOf(-3f, 0f, 2f)) {
+            fish.toPixel(d, y, 1.22f, p)
+            val r = fish.ray(p[0], p[1])
+            assertEquals(d, 1.22f / r[1], d * 0.01f); assertEquals(y, r[0] * d, 0.05f)
+        }
+        fish.toPixel(1f, 0f, 0f, p)
+        assertEquals(640f, p[0], 0.1f); assertEquals(0.655f * 720f, p[1], 0.1f)
+    }
+
+    @Test fun fisheyeDistanceIsRight() {
+        for (d in listOf(8f, 15f, 30f)) {
+            HudRenderer.resetRisk(); pts += 1_000_000L
+            HudRenderer.draw(Canvas(bmp), HudRenderer.straightOut(), fish, 1280, listOf(fishCar(d, 0f, 1)), pts, warnSpeedKmh = 0f, srcH = 720, roadMode = HudRenderer.MODE_CITY)
+            assertEquals(d, HudRenderer.leadM, d * 0.08f)
+        }
+    }
+
+    // Ảnh vào comma.ai phải được nắn: điểm giữa ảnh model ở tầm chân trời lấy đúng hàng chân trời của cam
+    @Test fun fisheyeWarpLooksAtTheHorizon() {
+        val w = 1280; val h = 720
+        val y = YuvFrame().apply {
+            this.w = w; this.h = h; yRow = w; uvRow = w / 2; uvPix = 1
+            yArr = ByteArray(w * h) { (it / w / 3).toByte() }; uArr = ByteArray(w * h / 4); vArr = ByteArray(w * h / 4)
+        }
+        val out = ByteArray(Preprocess.PLANE * 12)
+        YuvWarper().warpFish(y, fish, 455f, 151.8f, out, 0)
+        val i = 75 * Preprocess.CW + 64        // hàng 150, gần giữa ảnh
+        assertEquals(0.655f * 720 / 3, (out[i].toInt() and 0xFF).toFloat(), 3f)
+    }
+
     // Máy test không có thư viện AI nên cả hai model đều nạp hỏng: app vẫn phải đi tiếp tới bước mở camera.
     private fun runOnce(comma: Boolean): Runner {
         val ctx = RuntimeEnvironment.getApplication()

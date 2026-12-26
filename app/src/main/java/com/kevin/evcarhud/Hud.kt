@@ -19,7 +19,39 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 // f, cx, cy tính theo pixel ảnh nguồn; scale = kích thước hiển thị / kích thước nguồn
-class Cam(val f: Float, val cx: Float, val cy: Float, val scale: Float)
+// (cx, cy) là chỗ hướng "thẳng tới trước, ngang mặt đường" hiện trên ảnh, tức chân trời.
+// fish: ống kính mắt cá như cam 70mai (bán kính ảnh = f x góc, giống app 0.1.237), tâm ống kính ở giữa khung w x h.
+// Khi đó cam ngước lên bao nhiêu phải xoay hướng nhìn đúng bấy nhiêu độ, không dời hình như ống kính thường được.
+class Cam(val f: Float, val cx: Float, val cy: Float, val scale: Float, private val fish: Boolean = false, w: Int = 0, h: Int = 0) {
+    private val mx = w / 2f; private val my = h / 2f
+    private val cp = kotlin.math.cos((cy - my) / f); private val sp = kotlin.math.sin((cy - my) / f)
+    private val cq = kotlin.math.cos((cx - mx) / f); private val sq = kotlin.math.sin((cx - mx) / f)
+
+    // Điểm trên đường (x tới trước, y sang phải, z xuống dưới) -> pixel ảnh gốc
+    fun toPixel(x: Float, y: Float, z: Float, out: FloatArray) {
+        if (!fish) { out[0] = cx + f * y / x; out[1] = cy + f * z / x; return }
+        val a = x * cp - z * sp; val c = x * sp + z * cp
+        val fwd = a * cq - y * sq; val side = a * sq + y * cq
+        val r = kotlin.math.hypot(side, c)
+        val k = if (r < 1e-6f) f / max(1e-6f, fwd) else f * kotlin.math.atan2(r, fwd) / r
+        out[0] = mx + side * k; out[1] = my + c * k
+    }
+
+    // Pixel ảnh gốc -> hướng nhìn: [0] lệch ngang, [1] xuống dưới, cho mỗi mét tới trước
+    fun ray(u: Float, v: Float): FloatArray {
+        if (!fish) return floatArrayOf((u - cx) / f, (v - cy) / f)
+        val dx = u - mx; val dy = v - my
+        val r = kotlin.math.hypot(dx, dy)
+        val s = if (r < 1e-3f) 1f / f else kotlin.math.sin(r / f) / r
+        val fwd = kotlin.math.cos(r / f); val side = dx * s; val c = dy * s
+        val a = fwd * cq + side * sq
+        val x = max(0.05f, a * cp + c * sp)
+        return floatArrayOf((side * cq - fwd * sq) / x, (c * cp - a * sp) / x)
+    }
+
+    // Bề ngang hộp tính theo góc nhìn, ở giữa chiều cao hộp
+    fun wide(x1: Float, x2: Float, y: Float) = ray(x2, y)[0] - ray(x1, y)[0]
+}
 
 object HudRenderer {
     private const val LANE = 0
@@ -192,7 +224,8 @@ object HudRenderer {
                 val m = objDist(cam, d)
                 if (m < 120f) {
                     // Lệch ngang tính tới MÉP gần đường đi nhất của hộp: tâm hộp trôi theo hông xe khi tới gần nên hay báo nhầm xe đỗ
-                    val a = (d.x1 - cam.cx) / cam.f * m; val b = (d.x2 - cam.cx) / cam.f * m; val py = planYAt(o, m)
+                    val row = (d.y1 + d.y2) / 2f
+                    val a = cam.ray(d.x1, row)[0] * m; val b = cam.ray(d.x2, row)[0] * m; val py = planYAt(o, m)
                     val left = a + b < 2f * py
                     var e = if (left) b else a
                     // Xe bên cạnh lộ cả hông: mép trong của hộp là đầu XA của xe, nhìn gần đường mình hơn thật và cứ nhích
@@ -225,7 +258,9 @@ object HudRenderer {
 
     private fun proj(c: Cam, x: Float, y: Float, z: Float): PointF? {
         if (x < 3f) return null
-        return PointF((c.cx + c.f * y / x) * c.scale, (c.cy + c.f * z / x) * c.scale)
+        val q = FloatArray(2)
+        c.toPixel(x, y, z, q)
+        return PointF(q[0] * c.scale, q[1] * c.scale)
     }
 
     private fun pathOf(pts: List<PointF?>): Path {
@@ -399,8 +434,8 @@ object HudRenderer {
 
     // Khoảng cách ước lượng từ điểm tiếp đất của hộp (mặt đường phẳng, camera cao camH)
     private fun groundDist(cam: Cam, d: Detection): Float {
-        val dy = d.y2 - cam.cy
-        return if (dy < 2f) Float.MAX_VALUE else cam.f * camH / dy
+        val down = cam.ray((d.x1 + d.x2) / 2f, d.y2)[1]
+        return if (down * cam.f < 2f) Float.MAX_VALUE else camH / down
     }
 
     // Chiều dài thân xe để bù phần hông lộ ra (m), lấy thấp hơn thật cho chắc
@@ -425,7 +460,7 @@ object HudRenderer {
         val wr = classWidth(d.cls)
         val bw = d.x2 - d.x1
         val edge = d.cut || d.x1 < 2f || (lastSrcW > 0f && d.x2 > lastSrcW - 2f)
-        val wd = if (wr > 0f && bw > 4f && !edge) cam.f * wr / bw else Float.NaN
+        val wd = if (wr > 0f && bw > 4f && !edge) wr / cam.wide(d.x1, d.x2, (d.y1 + d.y2) / 2f) else Float.NaN
         return when {
             wd.isNaN() -> g
             g == Float.MAX_VALUE -> wd
@@ -980,7 +1015,7 @@ object HudRenderer {
                 val left0 = m.side < 0f
                 val toward = (if (left0) m.lateral else -m.lateral) - 1.5f * m.lateralErr     // trừ sai số đo: chắc chắn đang vào mới tính
                 if (toward < CUTIN_LAT_MS) continue
-                val wide = (d.x2 - d.x1) / cam.f * m.dist
+                val wide = cam.wide(d.x1, d.x2, (d.y1 + d.y2) / 2f) * m.dist
                 val gapM = abs(m.side) - HALF_CAR                 // còn cách dải xe mình bao nhiêu mét theo chiều ngang
                 if (gapM < -0.2f) continue                               // đã nằm trong dải: luật ở trên xử lý
                 val tIn = max(0f, gapM) / toward - lagS

@@ -43,9 +43,12 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         fullScreen()
+        host?.watchWifi(true)
         host?.refreshLan()          // vừa cấp quyền trong Cài đặt Android rồi quay lại
         RunnerHolder.get(applicationContext).let { it.resumeIfNeeded(); it.gps.start() }   // quay lại từ nền: mở lại camera nếu đã dừng
     }
+
+    override fun onPause() { super.onPause(); host?.watchWifi(false) }
 
     // Ẩn thanh hệ thống (vuốt mép để gọi lại), hình chiếm toàn màn
     private fun fullScreen() = WindowInsetsControllerCompat(window, window.decorView).run {

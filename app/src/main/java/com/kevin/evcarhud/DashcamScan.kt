@@ -74,6 +74,7 @@ object DashcamWifi {
     @Volatile var network: Network? = null
         private set
     private var callback: ConnectivityManager.NetworkCallback? = null
+    @Volatile private var denyUntil = 0L      // vừa bị từ chối: 30 giây sau mới tự hỏi lại, khỏi hiện hộp thoại liên tục
 
     private val HINTS = listOf("70mai", "cardv", "dvr", "dash", "cam", "novatek", "viofo", "vietmap", "ddpai",
         "xiaomi", "mi_", "nice", "road", "car", "wifi_", "hd_", "fhd", "4k")
@@ -128,7 +129,7 @@ object DashcamWifi {
                 network = n
                 if (!done) { done = true; onResult(n) }
             }
-            override fun onUnavailable() { DashcamLog.add("Android không nối được Wi‑Fi cam (huỷ / sai mật khẩu / hết giờ)"); if (!done) { done = true; onResult(null) } }
+            override fun onUnavailable() { DashcamLog.add("Android không nối được Wi‑Fi cam (huỷ / sai mật khẩu / hết giờ)"); denyUntil = SystemClock.elapsedRealtime() + 30_000L; if (!done) { done = true; onResult(null) } }
             override fun onLost(n: Network) { DashcamLog.add("mất Wi‑Fi cam $n"); if (network == n) network = null }
         }
         callback = cb
@@ -139,7 +140,7 @@ object DashcamWifi {
 
     // Gọi từ luồng nền khi mở nguồn Wi‑Fi: chưa nối mà đã lưu tên Wi‑Fi cam thì tự nối lại, chờ tối đa 20 s
     fun ensure(ctx: Context, url: String) {
-        if (network != null) return
+        if (network != null || SystemClock.elapsedRealtime() < denyUntil) return
         val p = ctx.getSharedPreferences("evcarhud", Context.MODE_PRIVATE)
         val ssid = p.getString("camSsid", null) ?: return
         // Máy đã tự nối Wi‑Fi cam trong Cài đặt Android thì dùng luôn: xin thêm mạng riêng sẽ chiếm suất
@@ -166,6 +167,23 @@ object DashcamWifi {
         }
         val ms = SystemClock.elapsedRealtime() - t0
         if (ms > 300) DashcamLog.add("chờ Wi‑Fi cam $ms ms")
+    }
+
+    // Máy đang dùng Wi‑Fi chính để vào cam: box và hotspot bị rớt. Đổi Wi‑Fi chính sang hotspot thì app tự nối cam bằng đường riêng (ensure).
+    // Máy không giữ được hai Wi‑Fi thì đường riêng cũng làm rớt hotspot, nên cũng tính.
+    fun hogs(ctx: Context) = if (network != null) !canSplit(ctx) else systemSsid(ctx)?.let { it == saved(ctx) || looksLikeCam(it) } == true
+    fun canSplit(ctx: Context) = android.os.Build.VERSION.SDK_INT >= 31 && try {
+        (ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager).isStaConcurrencyForLocalOnlyConnectionsSupported
+    } catch (_: Throwable) { false }
+    private fun saved(ctx: Context) = ctx.getSharedPreferences("evcarhud", Context.MODE_PRIVATE).getString("camSsid", null)
+
+    // Đã có hình qua Wi‑Fi người dùng tự nối: nhớ tên cam, để lần sau app tự nối riêng mà không chiếm Wi‑Fi của máy
+    fun remember(ctx: Context) {
+        if (network != null) return
+        val s = systemSsid(ctx) ?: return
+        if (s == saved(ctx) || !looksLikeCam(s)) return
+        ctx.getSharedPreferences("evcarhud", Context.MODE_PRIVATE).edit().putString("camSsid", s).putString("camPass", DEFAULT_PASS).apply()
+        DashcamLog.add("nhớ Wi‑Fi cam '$s'")
     }
 
     fun release(ctx: Context) {

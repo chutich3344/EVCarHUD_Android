@@ -64,6 +64,47 @@ class YuvWarper {
     private val cya = IntArray(Preprocess.CH)
     private val cyb = IntArray(Preprocess.CH)
 
+    // Ống kính mắt cá: bảng tra sẵn cho từng điểm ra, chỉ tính lại khi chân trời / độ lệch / cỡ hình đổi
+    private class Map {
+        var key = ""
+        val x = FloatArray(Preprocess.W * Preprocess.H); val y = FloatArray(Preprocess.W * Preprocess.H)
+        val cx = FloatArray(Preprocess.PLANE); val cy = FloatArray(Preprocess.PLANE)
+    }
+    private val maps = arrayOf(Map(), Map())
+
+    fun warpFish(f: YuvFrame, cam: Cam, flModel: Float, cyModel: Float, out: ByteArray, base: Int) {
+        val W = Preprocess.W; val H = Preprocess.H; val CW = Preprocess.CW; val CH = Preprocess.CH; val PL = Preprocess.PLANE
+        val m = maps[if (base == 0) 0 else 1]
+        val key = "${f.w} ${f.h} ${cam.f} ${cam.cx} ${cam.cy} $flModel"
+        if (m.key != key) {
+            val q = FloatArray(2)
+            for (yo in 0 until H) for (xo in 0 until W) {
+                cam.toPixel(1f, (xo + 0.5f - 256f) / flModel, (yo + 0.5f - cyModel) / flModel, q)
+                m.x[yo * W + xo] = q[0]; m.y[yo * W + xo] = q[1]
+            }
+            for (r in 0 until CH) for (c in 0 until CW) {
+                cam.toPixel(1f, (2 * c + 1f - 256f) / flModel, (2 * r + 1f - cyModel) / flModel, q)
+                m.cx[r * CW + c] = q[0] * 0.5f; m.cy[r * CW + c] = q[1] * 0.5f
+            }
+            m.key = key
+        }
+        val q = 0.25f * cam.f / flModel
+        val w = f.w; val h = f.h; val cw = (w + 1) / 2; val ch = (h + 1) / 2
+        fun four(p: ByteArray, x: Float, y: Float, ww: Int, hh: Int, row: Int, pix: Int): Byte {
+            val a = cl((x - q).toInt(), ww - 1) * pix; val b = cl((x + q).toInt(), ww - 1) * pix
+            val r0 = cl((y - q).toInt(), hh - 1) * row; val r1 = cl((y + q).toInt(), hh - 1) * row
+            return (((p[r0 + a].toInt() and 0xFF) + (p[r0 + b].toInt() and 0xFF) + (p[r1 + a].toInt() and 0xFF) + (p[r1 + b].toInt() and 0xFF) + 2) shr 2).toByte()
+        }
+        for (yo in 0 until H) for (xo in 0 until W) {
+            val i = yo * W + xo
+            out[base + ((yo and 1) + 2 * (xo and 1)) * PL + (yo shr 1) * CW + (xo shr 1)] = four(f.yArr, m.x[i], m.y[i], w, h, f.yRow, 1)
+        }
+        for (i in 0 until PL) {
+            out[base + 4 * PL + i] = four(f.uArr, m.cx[i], m.cy[i], cw, ch, f.uvRow, f.uvPix)
+            out[base + 5 * PL + i] = four(f.vArr, m.cx[i], m.cy[i], cw, ch, f.uvRow, f.uvPix)
+        }
+    }
+
     private fun cl(v: Int, hi: Int) = if (v < 0) 0 else if (v > hi) hi else v
 
     // (cx, cy): điểm chính trên ảnh nguồn (pixel gốc); flModel/cyModel: tiêu cự và điểm chính của model
