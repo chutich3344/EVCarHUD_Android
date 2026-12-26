@@ -55,6 +55,7 @@ class BoxLinkTest {
     // Cổng nghe đang bị giữ lúc bật: vẫn phải nghe được khi cổng trống
     @Test fun listensOnceThePortIsFree() {
         link.stop()
+        Thread.sleep(300)       // ổ nghe đầu tiên nhả cổng hẳn đã
         val busy = java.net.DatagramSocket(port)
         link.start(); Thread.sleep(300); busy.close()
         java.net.DatagramSocket().use { u ->
