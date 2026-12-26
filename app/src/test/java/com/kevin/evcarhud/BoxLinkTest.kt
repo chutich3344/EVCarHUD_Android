@@ -52,6 +52,23 @@ class BoxLinkTest {
         return s to r
     }
 
+    // Cổng nghe đang bị giữ lúc bật: vẫn phải nghe được khi cổng trống
+    @Test fun listensOnceThePortIsFree() {
+        link.stop()
+        val busy = java.net.DatagramSocket(port)
+        link.start(); Thread.sleep(300); busy.close()
+        java.net.DatagramSocket().use { u ->
+            u.soTimeout = 300
+            val p = java.net.DatagramPacket(ByteArray(16), 16)
+            var got = ""
+            for (i in 0 until 10) {
+                u.send(java.net.DatagramPacket("LANE?".toByteArray(), 5, InetAddress.getLoopbackAddress(), port))
+                try { u.receive(p); got = String(p.data, 0, p.length); break } catch (_: java.net.SocketTimeoutException) {}
+            }
+            assertEquals("LANE!", got)
+        }
+    }
+
     private fun next(s: Socket): Pair<Char, ByteArray> {
         val i = DataInputStream(s.getInputStream())
         val t = i.read().toChar()

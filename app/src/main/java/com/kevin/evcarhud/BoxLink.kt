@@ -109,9 +109,11 @@ class BoxLink(private val prefs: SharedPreferences, private val port: Int = PORT
         // Trả lời box khi nó hỏi "LANE?" trên mạng chung (lúc điện thoại không phải là điểm phát)
         Thread({
             try {
-                DatagramSocket(port).use { u ->
-                    finder = u
-                    if (s.isClosed) return@use
+                // Tắt rồi bật lại nhanh: ổ nghe cũ có thể chưa nhả cổng. Bỏ cuộc ở đây thì box không bao giờ tìm thấy điện thoại nữa.
+                var free: DatagramSocket? = null
+                while (free == null && !s.isClosed) free = try { DatagramSocket(port) } catch (_: java.net.BindException) { Thread.sleep(100); null }
+                (free ?: return@Thread).use { u ->
+                    synchronized(this) { if (s.isClosed) return@use; finder = u }
                     val p = DatagramPacket(ByteArray(32), 32)
                     while (!s.isClosed) {
                         p.length = 32
