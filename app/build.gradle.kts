@@ -32,6 +32,10 @@ android {
             storePassword = "android"
             keyAlias = "androiddebugkey"
             keyPassword = "android"
+            // Máy OPPO từng báo "APK contains no signature files": ký đủ cả kiểu cũ lẫn kiểu mới
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
         // Khoá tải lên Play Store: chỉ có khi CI có secret PLAY_KEYSTORE_B64 / PLAY_KEY_PASS (không để trong repo công khai)
         if (System.getenv("PLAY_KEY_PASS") != null) {
