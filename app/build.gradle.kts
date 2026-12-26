@@ -13,7 +13,10 @@ android {
         // Tên gói riêng: cài song song với bản EVCarHUD cũ, không đè mất bản cũ
         applicationId = "com.evcarhud.lane"
         minSdk = 29
-        targetSdk = 37
+        // Giữ 36: nhắm 37 thì Android 17 chặn mạng nội bộ (camera Wi-Fi, box) tới khi người dùng cho phép
+        // (máy thử Android 17 chưa nối được cam và box). Nhắm 36 thì Android tự cho qua quyền INTERNET.
+        // Muốn lên 37 phải khai báo và xin ACCESS_LOCAL_NETWORK (AndroidHost.kt đã có sẵn phần xin).
+        targetSdk = 36
         // Mỗi lần build trên GitHub tăng số phiên bản (Play Store bắt buộc versionCode mới cho mỗi lần tải lên)
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         versionName = "2.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
@@ -29,6 +32,10 @@ android {
             storePassword = "android"
             keyAlias = "androiddebugkey"
             keyPassword = "android"
+            // Máy OPPO từng báo "APK contains no signature files": ký đủ cả kiểu cũ lẫn kiểu mới
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
         // Khoá tải lên Play Store: chỉ có khi CI có secret PLAY_KEYSTORE_B64 / PLAY_KEY_PASS (không để trong repo công khai)
         if (System.getenv("PLAY_KEY_PASS") != null) {
@@ -62,7 +69,12 @@ android {
     androidResources { noCompress += "onnx" }
 
     // Test dựng được giao diện Compose trên máy build
-    testOptions { unitTests { isIncludeAndroidResources = true } }
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all { it.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+        }
+    }
 
     packaging {
         jniLibs {

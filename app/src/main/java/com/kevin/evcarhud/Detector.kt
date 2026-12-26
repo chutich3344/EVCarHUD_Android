@@ -23,7 +23,10 @@ private const val YTAG = "YoloInfo"
 // biển giới hạn tốc độ của model riêng: 100 + tốc độ (ví dụ 150 = biển 50 km/h).
 class Detection(
     val cls: Int, val score: Float, val x1: Float, val y1: Float, val x2: Float, val y2: Float,
-    val id: Int = -1, val vx: Float = 0f, val vy: Float = 0f
+    val id: Int = -1, val vx: Float = 0f, val vy: Float = 0f,
+    val fresh: Boolean = true,      // false: lần quét vừa rồi không thấy, đang giữ vị trí cũ
+    val cut: Boolean = false,       // hộp bị mép vùng quét cắt mất một phần: bề ngang không còn đúng
+    val light: Int = 0              // màu đèn giao thông: 0 chưa rõ, 1 đỏ, 2 vàng, 3 xanh
 )
 
 const val SIGN_BASE = 100
@@ -44,6 +47,43 @@ fun clsName(c: Int) = when (c) {
     9 -> "Đèn GT"
     11 -> "Biển STOP"
     else -> if (isSpeedSign(c)) "Biển ${c - SIGN_BASE}" else "?"
+}
+
+// Đọc màu đèn từ đúng ảnh YOLO vừa nhìn (RGB 0..1), không tốn thêm lượt NPU nào. Tính điểm từng pixel sáng và rực màu,
+// ưu tiên đúng vị trí (đỏ trên, vàng giữa, xanh dưới). Không chắc thì trả 0: biển vàng, biển hiệu, đèn tắt, đèn quay lưng.
+internal fun lightColor(b: FloatBuffer, inW: Int, inH: Int, bx1: Float, by1: Float, bx2: Float, by2: Float): Int {
+    val x1 = bx1.roundToInt().coerceIn(0, inW - 1); val x2 = bx2.roundToInt().coerceIn(x1 + 1, inW)
+    val y1 = by1.roundToInt().coerceIn(0, inH - 1); val y2 = by2.roundToInt().coerceIn(y1 + 1, inH)
+    val w = x2 - x1; val h = y2 - y1
+    if (h < 8 || w < 3 || h < 1.4f * w) return 0
+    val in1 = x1 + (w * 0.15f).toInt()
+    val in2 = max(in1 + 1, x1 + kotlin.math.ceil(w * 0.85f).toInt())
+    val plane = inW * inH
+    var red = 0f; var yellow = 0f; var green = 0f; var lit = 0
+    for (y in y1 until y2) {
+        val f = (y - y1 + 0.5f) / h
+        for (x in in1 until in2) {
+            val i = y * inW + x
+            val r = b.get(i); val g = b.get(plane + i); val bl = b.get(2 * plane + i)
+            val mx = max(r, max(g, bl)); val d = mx - min(r, min(g, bl))
+            if (mx < 0.33f || d < 0.17f) continue
+            lit++
+            val k = (mx - 0.25f) * d
+            if (mx == r) {
+                val hue = (g - bl) / d
+                if (hue >= 0.45f) yellow += k * (if (f > 0.25f && f < 0.75f) 1.2f else 0.5f)
+                else if (hue > -0.6f) red += k * (if (f < 0.42f) 1.5f else if (f < 0.62f) 0.5f else 0.15f)
+            } else if (mx == g || (g > 0.75f * bl && r < 0.7f * g)) {
+                green += k * (if (f > 0.58f) 1.5f else if (f > 0.4f) 0.4f else 0.1f)
+            }
+        }
+    }
+    val area = (h * (in2 - in1)).toFloat()
+    if (lit > 0.5f * area) return 0                 // cả hộp rực màu: biển báo hoặc biển hiệu, không phải đèn
+    val top = max(red, max(yellow, green))
+    val second = red + yellow + green - top - min(red, min(yellow, green))
+    if (top / area < 0.008f || top < 1.8f * second) return 0
+    return if (top == red) 1 else if (top == yellow) 2 else 3
 }
 
 // Model mặc định: YOLOX-Tiny COCO (Apache-2.0, dùng thương mại được; mát máy hơn YOLOX-S, muốn chính xác hơn
@@ -350,7 +390,9 @@ class YoloDetector(private val context: Context) {
             val x2 = ((cx + bw / 2f - lb.padX) / lb.scale + lb.ox).coerceIn(0f, srcW.toFloat())
             val y2 = ((cy + bh / 2f - lb.padY) / lb.scale + lb.oy).coerceIn(0f, srcH.toFloat())
             if (x2 - x1 < 2f || y2 - y1 < 2f) continue
-            cands.add(Detection(bestC, bestS, x1, y1, x2, y2))
+            val cut = cx - bw / 2f <= lb.padX + 2f || cx + bw / 2f >= inW - lb.padX - 2f
+            cands.add(Detection(bestC, bestS, x1, y1, x2, y2, cut = cut,
+                light = if (bestC == 9) lightColor(buf, inW, inH, cx - bw / 2f, cy - bh / 2f, cx + bw / 2f, cy + bh / 2f) else 0))
         }
         cands.sortByDescending { it.score }
         val pool = if (cands.size > MAX_CAND) cands.subList(0, MAX_CAND) else cands

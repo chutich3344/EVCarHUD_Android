@@ -50,6 +50,57 @@ class BoxLinkTest {
         return s to r
     }
 
+    // Đường nối thẳng chỉ đưa cho box đúng mã, đưa tới khi box báo đã nhớ
+    @Test fun directPathIsOfferedUntilSaved() {
+        var saved = 0; var renewed = 0
+        link.offer = { org.json.JSONObject().put("ssid", "DIRECT-LN-LANEabcd").put("pass", "matkhau123") }
+        link.onSaved = { saved++ }; link.onNewCode = { renewed++ }
+        val (s, r) = join(link.code)
+        assertEquals('O'.code, r)
+        fun direct() = org.json.JSONObject(String(next(s).second)).optJSONObject("direct")
+        repeat(2) { assertEquals("DIRECT-LN-LANEabcd", direct()!!.getString("ssid")) }
+        s.getOutputStream().write('D'.code)
+        var left = 10
+        while (direct() != null && left-- > 0) {}
+        assertEquals(null, direct())
+        assertEquals(1, saved)
+        assertTrue(link.peer, link.peer.startsWith("127."))
+        link.changeCode()
+        assertEquals(1, renewed)
+    }
+
+    // Tên nhóm phải đúng khuôn Android bắt buộc, giữ nguyên qua các lần mở app, đổi mã thì đổi theo
+    @Test fun directNameIsValidAndStable() {
+        val ctx = RuntimeEnvironment.getApplication(); val p = ctx.getSharedPreferences("d", Context.MODE_PRIVATE)
+        val d = BoxDirect(ctx, p) { false }
+        val a = d.offer()
+        assertTrue(Regex("DIRECT-[a-zA-Z0-9]{2}.*").matches(a.getString("ssid")) && a.getString("ssid").length <= 32)
+        assertTrue(a.getString("pass").length in 8..63)
+        d.boxSaved()
+        val e = BoxDirect(ctx, p) { false }
+        assertTrue(e.saved); assertEquals(a.toString(), e.offer().toString())
+        e.forget()
+        assertFalse(e.saved); assertFalse(a.getString("pass") == e.offer().getString("pass"))
+    }
+
+    // Cổng nghe đang bị giữ lúc bật: vẫn phải nghe được khi cổng trống
+    @Test fun listensOnceThePortIsFree() {
+        link.stop()
+        Thread.sleep(300)       // ổ nghe đầu tiên nhả cổng hẳn đã
+        val busy = java.net.DatagramSocket(port)
+        link.start(); Thread.sleep(300); busy.close()
+        java.net.DatagramSocket().use { u ->
+            u.soTimeout = 300
+            val p = java.net.DatagramPacket(ByteArray(16), 16)
+            var got = ""
+            for (i in 0 until 10) {
+                u.send(java.net.DatagramPacket("LANE?".toByteArray(), 5, InetAddress.getLoopbackAddress(), port))
+                try { u.receive(p); got = String(p.data, 0, p.length); break } catch (_: java.net.SocketTimeoutException) {}
+            }
+            assertEquals("LANE!", got)
+        }
+    }
+
     private fun next(s: Socket): Pair<Char, ByteArray> {
         val i = DataInputStream(s.getInputStream())
         val t = i.read().toChar()

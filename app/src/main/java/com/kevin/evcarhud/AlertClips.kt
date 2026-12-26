@@ -2,8 +2,6 @@ package com.kevin.evcarhud
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.os.SystemClock
 import android.util.Log
 import java.io.File
 import java.io.FileOutputStream
@@ -12,15 +10,11 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 
-// Ảnh quanh mỗi lần cảnh báo để xem lại và đánh dấu đúng / nhầm, đồng thời làm dữ liệu huấn luyện YOLO.
+// Ảnh quanh mỗi lần cảnh báo để xem lại, đi kèm tệp nhật ký gửi lên Drive.
 // Mỗi lần cảnh báo: 8 ảnh 2 s trước + 8 ảnh 2 s sau (ảnh gốc chưa vẽ HUD, rộng 640) + 1 ảnh có HUD lúc cảnh báo.
-// Thư mục: Android/data/com.kevin.evcarhud/files/alerts/clips/<ngày_giờ>/ (f00.jpg … f15.jpg, hud.jpg, info.txt, verdict.txt)
-// Thu ảnh huấn luyện (tuỳ chọn): 1 ảnh gốc mỗi 5 s khi xe chạy trên 10 km/h, vào files/dataset/.
+// Thư mục: Android/data/com.kevin.evcarhud/files/alerts/clips/<ngày_giờ>/ (f00.jpg … f15.jpg, hud.jpg, info.txt)
 class AlertClips(private val ctx: Context) {
-    class Event(val dir: File, val title: String, val info: String, val verdict: String)
-
     private val root: File get() = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "alerts/clips")
-    val datasetDir: File get() = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "dataset")
     private val io = Executors.newSingleThreadExecutor()
     private val nameFmt = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
 
@@ -34,9 +28,6 @@ class AlertClips(private val ctx: Context) {
     private var evInfo = ""
     private var evHud: Bitmap? = null
     private var lastTrigger = -1_000_000L
-    private var lastShot = 0L
-    @Volatile var datasetCount = -1
-        private set
 
     // Gọi mỗi khung TRƯỚC khi vẽ HUD lên ảnh
     fun feed(src: Bitmap, nowMs: Long) {
@@ -90,25 +81,6 @@ class AlertClips(private val ctx: Context) {
         }
     }
 
-    // Thu ảnh huấn luyện: gọi mỗi khung trước khi vẽ HUD
-    fun collect(src: Bitmap, nowMs: Long, speedKmh: Float) {
-        if (speedKmh < 10f || nowMs - lastShot < DATASET_EVERY_MS) return
-        lastShot = nowMs
-        val copy = src.copy(Bitmap.Config.ARGB_8888, false)
-        io.execute {
-            try {
-                val d = datasetDir.apply { mkdirs() }
-                val n = d.list()?.size ?: 0
-                datasetCount = n
-                if (n < DATASET_MAX) {
-                    save(copy, File(d, "img_${nameFmt.format(Date())}_${SystemClock.elapsedRealtime() % 1000}.jpg"), 90)
-                    datasetCount = n + 1
-                }
-            } catch (_: Throwable) {
-            } finally { copy.recycle() }
-        }
-    }
-
     private fun save(b: Bitmap, f: File, q: Int) {
         FileOutputStream(f).use { b.compress(Bitmap.CompressFormat.JPEG, q, it) }
     }
@@ -120,40 +92,6 @@ class AlertClips(private val ctx: Context) {
         for (d in all.take(all.size - MAX_EVENTS)) d.deleteRecursively()
     }
 
-    // Danh sách để xem lại (mới nhất trước); gọi ngoài luồng UI
-    fun list(): List<Event> {
-        val all = root.listFiles()?.filter { it.isDirectory }?.sortedByDescending { it.name } ?: return emptyList()
-        return all.map { d ->
-            val n = d.name   // yyyyMMdd_HHmmss
-            val title = if (n.length >= 15) "${n.substring(9, 11)}:${n.substring(11, 13)}:${n.substring(13, 15)}  ${n.substring(6, 8)}/${n.substring(4, 6)}" else n
-            Event(d, title,
-                try { File(d, "info.txt").readText() } catch (_: Throwable) { "" },
-                try { File(d, "verdict.txt").readText().trim() } catch (_: Throwable) { "" })
-        }
-    }
-
-    fun mark(e: Event, correct: Boolean) {
-        io.execute { try { File(e.dir, "verdict.txt").writeText(if (correct) "dung" else "nham") } catch (_: Throwable) {} }
-    }
-
-    fun unmark(e: Event) { io.execute { try { File(e.dir, "verdict.txt").delete() } catch (_: Throwable) {} } }
-
-    // Các ảnh 2 giây trước và sau, theo thứ tự thời gian
-    fun shots(e: Event): List<Bitmap> = e.dir.listFiles { f -> f.name.startsWith("f") && f.name.endsWith(".jpg") }?.sortedBy { it.name }
-        ?.mapNotNull { try { BitmapFactory.decodeFile(it.absolutePath) } catch (_: Throwable) { null } } ?: emptyList()
-
-    fun thumb(e: Event): Bitmap? = try {
-        val f = File(e.dir, "hud.jpg").takeIf { it.exists() } ?: File(e.dir, "f08.jpg")
-        BitmapFactory.decodeFile(f.absolutePath, BitmapFactory.Options().apply { inSampleSize = 2 })
-    } catch (_: Throwable) { null }
-
-    fun summary(): String {
-        val l = list()
-        val ok = l.count { it.verdict == "dung" }
-        val bad = l.count { it.verdict == "nham" }
-        return "${l.size} lần đã lưu · $ok đúng · $bad nhầm · ${l.size - ok - bad} chưa xem"
-    }
-
     companion object {
         const val OUT_W = 640
         const val STEP_MS = 250L        // 4 ảnh / giây
@@ -161,7 +99,5 @@ class AlertClips(private val ctx: Context) {
         const val POST = 8              // 2 s sau
         const val COOLDOWN_MS = 5000L
         const val MAX_EVENTS = 300
-        const val DATASET_EVERY_MS = 5000L
-        const val DATASET_MAX = 5000
     }
 }

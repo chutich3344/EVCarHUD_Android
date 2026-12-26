@@ -32,6 +32,14 @@ object DashcamLog {
         Log.i(DTAG, s)
         lines.addLast(fmt.format(java.util.Date()) + " " + s)
         while (lines.size > 200) lines.removeFirst()
+        try { file?.let { if (it.length() > 300_000L) it.renameTo(java.io.File(it.path + ".cu")); it.appendText(lines.last() + "\n") } } catch (_: Throwable) {}
+    }
+    // Ghi cả ra tệp: app bị đóng giữa chừng thì lần sau gửi nhật ký vẫn còn
+    private var file: java.io.File? = null
+    @Synchronized fun keepIn(ctx: Context) {
+        if (file != null) return
+        file = java.io.File(ctx.filesDir, "camlog.txt")
+        add("---- mở app ${java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US).format(java.util.Date())}")
     }
     @Synchronized fun text(): String = lines.joinToString("\n")
 
@@ -66,6 +74,8 @@ object DashcamWifi {
     @Volatile var network: Network? = null
         private set
     private var callback: ConnectivityManager.NetworkCallback? = null
+    @Volatile var before: () -> Unit = {}     // việc cần làm nốt trên Wi‑Fi chính trước khi vào cam
+    @Volatile private var denyUntil = 0L      // vừa bị từ chối: 30 giây sau mới tự hỏi lại, khỏi hiện hộp thoại liên tục
 
     private val HINTS = listOf("70mai", "cardv", "dvr", "dash", "cam", "novatek", "viofo", "vietmap", "ddpai",
         "xiaomi", "mi_", "nice", "road", "car", "wifi_", "hd_", "fhd", "4k")
@@ -114,13 +124,15 @@ object DashcamWifi {
                 .build()
         } catch (e: Throwable) { Log.w(DTAG, "specifier", e); onResult(null); return }
         var done = false
+        val had = otherWifi(ctx, null)
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(n: Network) {
                 DashcamLog.add("Wi‑Fi cam riêng của app đã có: $n")
                 network = n
+                if (had) judge(ctx, n)
                 if (!done) { done = true; onResult(n) }
             }
-            override fun onUnavailable() { DashcamLog.add("Android không nối được Wi‑Fi cam (huỷ / sai mật khẩu / hết giờ)"); if (!done) { done = true; onResult(null) } }
+            override fun onUnavailable() { DashcamLog.add("Android không nối được Wi‑Fi cam (huỷ / sai mật khẩu / hết giờ)"); denyUntil = SystemClock.elapsedRealtime() + 30_000L; if (!done) { done = true; onResult(null) } }
             override fun onLost(n: Network) { DashcamLog.add("mất Wi‑Fi cam $n"); if (network == n) network = null }
         }
         callback = cb
@@ -130,18 +142,72 @@ object DashcamWifi {
     }
 
     // Gọi từ luồng nền khi mở nguồn Wi‑Fi: chưa nối mà đã lưu tên Wi‑Fi cam thì tự nối lại, chờ tối đa 20 s
-    fun ensure(ctx: Context) {
-        if (network != null) return
+    fun ensure(ctx: Context, url: String) {
+        if (network != null || SystemClock.elapsedRealtime() < denyUntil) return
         val p = ctx.getSharedPreferences("evcarhud", Context.MODE_PRIVATE)
         val ssid = p.getString("camSsid", null) ?: return
         // Máy đã tự nối Wi‑Fi cam trong Cài đặt Android thì dùng luôn: xin thêm mạng riêng sẽ chiếm suất
         // "Wi‑Fi phụ" mà Android Auto không dây đang dùng, làm rớt Android Auto
         if (systemSsid(ctx) == ssid) { DashcamLog.add("tự nối lại: máy đã nối '$ssid' trong Cài đặt"); return }
+        // Không đọc được tên Wi‑Fi (Vị trí đang tắt) nhưng máy đã ở cùng dải IP với cam: xin mạng riêng lúc này sẽ làm rớt chính Wi‑Fi đó
+        val host = try { java.net.URI(url).host } catch (_: Throwable) { null }
+        if (host != null && systemSsid(ctx) == null && wifiIps(ctx).any { sameNet(it, host) }) { DashcamLog.add("máy đang cùng mạng với $host, dùng luôn"); return }
+        if (systemSsid(ctx) != null) before()
+        if (network != null) return
         DashcamLog.add("tự nối lại Wi‑Fi cam '$ssid'")
         val pass = p.getString("camPass", DEFAULT_PASS) ?: DEFAULT_PASS
         val latch = CountDownLatch(1)
         connect(ctx, ssid, pass) { latch.countDown() }
         try { latch.await(20, TimeUnit.SECONDS) } catch (_: Throwable) {}
+    }
+
+    // Chờ máy vào cùng mạng với cam (người lái vừa bật Wi‑Fi cam, hoặc Android nối chậm). Vào được là đi tiếp ngay.
+    fun waitNear(ctx: Context, url: String, maxMs: Long, alive: () -> Boolean) {
+        val host = Cam70.hostOf(url) ?: return
+        if (!host.startsWith("192.168.")) return
+        val t0 = SystemClock.elapsedRealtime()
+        while (alive() && SystemClock.elapsedRealtime() - t0 < maxMs) {
+            if (wifiIps(ctx).any { sameNet(it, host) }) break
+            SystemClock.sleep(150)
+        }
+        val ms = SystemClock.elapsedRealtime() - t0
+        if (ms > 300) DashcamLog.add("chờ Wi‑Fi cam $ms ms")
+    }
+
+    // Máy đang dùng Wi‑Fi chính để vào cam: box và hotspot bị rớt. Đổi Wi‑Fi chính sang hotspot thì app tự nối cam bằng đường riêng (ensure).
+    // Đã thử và thấy máy chỉ giữ được một Wi‑Fi thì đường riêng cũng làm rớt hotspot, nên cũng tính.
+    fun hogs(ctx: Context) = if (network != null) splitFails(ctx) else systemSsid(ctx)?.let { it == saved(ctx) || looksLikeCam(it) } == true
+
+    // Không tin lời Android báo "không hỗ trợ": cứ thử thật, rồi nhớ kết quả của lần thử
+    fun splitFails(ctx: Context) = ctx.getSharedPreferences("evcarhud", Context.MODE_PRIVATE).getInt("wifiSplit", 0) == 2
+    fun claims(ctx: Context): String {
+        val w = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        fun ask(sdk: Int, f: () -> Boolean) = if (android.os.Build.VERSION.SDK_INT < sdk) "?" else try { if (f()) "có" else "không" } catch (_: Throwable) { "?" }
+        return "cam riêng ${ask(31) { w.isStaConcurrencyForLocalOnlyConnectionsSupported }}, hai Wi-Fi internet ${ask(33) { w.isStaConcurrencyForMultiInternetSupported }}, " +
+            "vừa Wi-Fi vừa điểm phát ${ask(30) { w.isStaApConcurrencySupported }}. Thử thật: ${when (ctx.getSharedPreferences("evcarhud", Context.MODE_PRIVATE).getInt("wifiSplit", 0)) { 1 -> "giữ được cả hai"; 2 -> "rớt Wi-Fi chính"; else -> "chưa thử" }}"
+    }
+    private fun otherWifi(ctx: Context, mine: Network?): Boolean = try {
+        val cm = ctx.applicationContext.getSystemService(ConnectivityManager::class.java)
+        @Suppress("DEPRECATION")
+        cm.allNetworks.any { it != mine && cm.getNetworkCapabilities(it)?.let { c -> c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN) } == true }
+    } catch (_: Throwable) { false }
+    // Có Wi‑Fi chính trước khi nối cam: vài giây sau xem nó còn không
+    private fun judge(ctx: Context, mine: Network) = Thread({
+        SystemClock.sleep(6000)
+        if (network != mine) return@Thread
+        val ok = otherWifi(ctx, mine)
+        ctx.getSharedPreferences("evcarhud", Context.MODE_PRIVATE).edit().putInt("wifiSplit", if (ok) 1 else 2).apply()
+        DashcamLog.add(if (ok) "giữ được cả Wi‑Fi chính và Wi‑Fi cam" else "nối cam xong thì Wi‑Fi chính rớt: máy chỉ giữ một Wi‑Fi")
+    }, "wifi-judge").start()
+    private fun saved(ctx: Context) = ctx.getSharedPreferences("evcarhud", Context.MODE_PRIVATE).getString("camSsid", null)
+
+    // Đã có hình qua Wi‑Fi người dùng tự nối: nhớ tên cam, để lần sau app tự nối riêng mà không chiếm Wi‑Fi của máy
+    fun remember(ctx: Context) {
+        if (network != null) return
+        val s = systemSsid(ctx) ?: return
+        if (s == saved(ctx) || !looksLikeCam(s)) return
+        ctx.getSharedPreferences("evcarhud", Context.MODE_PRIVATE).edit().putString("camSsid", s).putString("camPass", DEFAULT_PASS).apply()
+        DashcamLog.add("nhớ Wi‑Fi cam '$s'")
     }
 
     fun release(ctx: Context) {
@@ -177,6 +243,28 @@ object DashcamWifi {
         return r
     }
 
+    fun sameNet(ip: String, host: String) = ip.substringBeforeLast('.') == host.substringBeforeLast('.')
+
+    // Địa chỉ của máy trên các Wi‑Fi đang nối
+    fun wifiIps(ctx: Context): List<String> = try {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        @Suppress("DEPRECATION")
+        cm.allNetworks.filter { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true }
+            .flatMap { n -> cm.getLinkProperties(n)?.linkAddresses?.mapNotNull { (it.address as? Inet4Address)?.hostAddress } ?: emptyList() }
+    } catch (_: Throwable) { emptyList() }
+
+    // Vì sao không tới được cam, nói bằng câu người lái làm theo được. [errors] là lỗi của từng mạng đã thử.
+    fun whyUnreachable(host: String, ips: List<String>, errors: List<Throwable>): String {
+        val text = errors.joinToString(" ") { "${it.message} ${it.cause?.message}" }
+        return when {
+            ips.isEmpty() -> "Điện thoại chưa vào Wi-Fi của camera."
+            ips.none { sameNet(it, host) } -> "Wi-Fi đang nối (${ips.first()}) không phải của camera $host. Chọn lại Wi-Fi camera, hoặc vào Cài đặt để dò lại."
+            "EPERM" in text || "EACCES" in text -> "Android đang chặn LANE dùng Wi-Fi. Vào thông tin ứng dụng LANE, cho phép dùng Wi-Fi và mạng."
+            "ECONNREFUSED" in text -> "Camera có trả lời nhưng chưa mở hình. Tắt hẳn app 70mai rồi chờ vài giây."
+            else -> "Đã vào Wi-Fi camera nhưng camera $host không trả lời. Tắt VPN và app 70mai, hoặc tắt mở lại Wi-Fi của camera."
+        }
+    }
+
     fun current(ctx: Context): Network? = network ?: try {
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         @Suppress("DEPRECATION")
@@ -196,7 +284,9 @@ object DashcamProbe {
         8081 to "/", 80 to "/stream", 80 to "/live", 8080 to "/")
 
     fun find(ctx: Context, given: Network?, alive: () -> Boolean, progress: (String) -> Unit): String? {
-        for (h in hosts(ctx, given)) {
+        val all = hosts(ctx, given)
+        quick70(ctx, given, all.take(2))?.let { return it }
+        for (h in all) {
             if (!alive()) return null
             progress("Đang dò $h…")
             // Chọn mạng tới được cam (máy có thể có vài Wi‑Fi cùng lúc, mạng đầu tiên chưa chắc là Wi‑Fi cam)
@@ -213,6 +303,7 @@ object DashcamProbe {
                 for (p in RTSP_PATHS) {
                     if (!alive()) return null
                     val url = if (port == 554) "rtsp://$h$p" else "rtsp://$h:$port$p"
+                    if (Cam70.isPath(p)) Cam70.ipOn(net, h)?.let { Cam70.register(Cam70.Link(net, h, it)) }
                     if (!describeOk(net, h, port, p)) continue
                     progress("Mở thử $url…")
                     if (frameOk(ctx, url)) return url
@@ -230,13 +321,24 @@ object DashcamProbe {
         return null
     }
 
+    // Cam 70mai nhận đăng ký và trả lời DESCRIBE thì chắc chắn đúng đường dẫn: khỏi dò cổng khác, khỏi mở thử rồi đóng rồi mở lại
+    internal fun quick70(ctx: Context, given: Network?, hosts: List<String>, port: Int = 554): String? {
+        val path = "/livestream/12"
+        for (h in hosts) for (n in (listOf(given) + DashcamWifi.candidates(ctx, h)).distinct()) {
+            val ip = Cam70.ipOn(n, h) ?: continue
+            if (Cam70.register(Cam70.Link(n, h, ip)) != null || !describeOk(n, h, port, path)) continue
+            return if (port == 554) "rtsp://$h$path" else "rtsp://$h:$port$path"
+        }
+        return null
+    }
+
     // Cổng mặc định của mạng Wi‑Fi trước, rồi tới các IP hay gặp cùng dải với máy
     private fun hosts(ctx: Context, net: Network?): List<String> {
         val out = ArrayList<String>()
         val prefixes = ArrayList<String>()
         try {
             val cm = ctx.getSystemService(ConnectivityManager::class.java)
-            cm.getLinkProperties(net ?: return HOSTS)?.let { lp ->
+            cm.getLinkProperties(net ?: DashcamWifi.current(ctx) ?: return HOSTS)?.let { lp ->
                 for (r in lp.routes) {
                     val g = r.gateway
                     if (g is Inet4Address && !g.isAnyLocalAddress) out += g.hostAddress ?: continue
@@ -247,7 +349,7 @@ object DashcamProbe {
                 }
             }
         } catch (_: Throwable) {}
-        out += if (prefixes.isEmpty()) HOSTS else HOSTS.filter { h -> prefixes.any { h.startsWith(it) } }
+        out += if (prefixes.isEmpty() || net == null) HOSTS else HOSTS.filter { h -> prefixes.any { h.startsWith(it) } }
         return out.distinct()
     }
 

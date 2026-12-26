@@ -1,0 +1,5 @@
+missA=7
+missB=22
+floorMiss=.08
+boxJ=.028
+botJ=.03

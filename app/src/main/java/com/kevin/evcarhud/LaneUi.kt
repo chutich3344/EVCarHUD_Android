@@ -5,8 +5,6 @@ import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Picture
 import android.graphics.SurfaceTexture
-import android.net.Uri
-import android.provider.OpenableColumns
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
@@ -87,10 +85,3 @@ internal fun HudOverlay(runner: Runner, modifier: Modifier) {
     }
     AndroidView(factory = { v }, modifier = modifier)
 }
-
-// Tên file hiển thị của video đã chọn (để hỏi xác nhận)
-internal fun displayName(ctx: Context, uri: Uri): String = try {
-    ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-        if (c.moveToFirst()) c.getString(0) else null
-    } ?: uri.lastPathSegment ?: "video"
-} catch (_: Throwable) { uri.lastPathSegment ?: "video" }

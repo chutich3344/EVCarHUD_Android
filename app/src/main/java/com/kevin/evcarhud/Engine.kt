@@ -21,8 +21,13 @@ private const val CTX_NAME = "model_qnn_ctx.onnx"
 // comma.ai bản nhẹ: driving_supercombo.onnx của openpilot (~61MB, MIT) thay bản lớn 756MB. Cùng đầu vào, đầu ra
 // 2576 số xếp khác thứ tự -> chép về đúng chỗ của bản lớn để Hud.kt / Runner đọc như cũ. Runner đặt theo cài đặt.
 @Volatile var smallComma = true
-private const val SMALL_MODEL = "driving_supercombo.onnx"
-private const val SMALL_CTX = "small_qnn_ctx.onnx"
+// Bản mới nhất của comma.ai (openpilot 1.0, 14/12/2026) xếp đầu ra y hệt bản lớn nên không phải đổi chỗ.
+// Máy nào NPU không chạy được bản mới thì tự lùi về bản nhẹ cũ (OLD_*).
+private const val SMALL_MODEL = "driving_supercombo_2026_12.onnx"
+private const val SMALL_CTX = "small_2026_12_qnn_ctx.onnx"
+private const val OLD_MODEL = "driving_supercombo.onnx"
+private const val OLD_CTX = "small_qnn_ctx.onnx"
+private const val NO_NEW = "comma_moi_khong_hop.txt"     // đã thử bản mới trên máy này và NPU không nhận: lần sau vào thẳng bản cũ
 private const val SMALL_OUT = 2576
 // (vị trí trong bản nhẹ, vị trí trong bản lớn, độ dài): làn, xác suất làn, mép đường, meta, desire, pose,
 // wide_from_device, road_transform, quỹ đạo, xe dẫn đầu, xác suất xe dẫn đầu, desire_state
@@ -58,6 +63,47 @@ class YuvWarper {
     private val cxb = IntArray(Preprocess.CW)
     private val cya = IntArray(Preprocess.CH)
     private val cyb = IntArray(Preprocess.CH)
+
+    // Ống kính mắt cá: bảng tra sẵn cho từng điểm ra, chỉ tính lại khi chân trời / độ lệch / cỡ hình đổi
+    private class Map {
+        var key = ""
+        val x = FloatArray(Preprocess.W * Preprocess.H); val y = FloatArray(Preprocess.W * Preprocess.H)
+        val cx = FloatArray(Preprocess.PLANE); val cy = FloatArray(Preprocess.PLANE)
+    }
+    private val maps = arrayOf(Map(), Map())
+
+    fun warpFish(f: YuvFrame, cam: Cam, flModel: Float, cyModel: Float, out: ByteArray, base: Int) {
+        val W = Preprocess.W; val H = Preprocess.H; val CW = Preprocess.CW; val CH = Preprocess.CH; val PL = Preprocess.PLANE
+        val m = maps[if (base == 0) 0 else 1]
+        val key = "${f.w} ${f.h} ${cam.f} ${cam.cx} ${cam.cy} $flModel"
+        if (m.key != key) {
+            val q = FloatArray(2)
+            for (yo in 0 until H) for (xo in 0 until W) {
+                cam.toPixel(1f, (xo + 0.5f - 256f) / flModel, (yo + 0.5f - cyModel) / flModel, q)
+                m.x[yo * W + xo] = q[0]; m.y[yo * W + xo] = q[1]
+            }
+            for (r in 0 until CH) for (c in 0 until CW) {
+                cam.toPixel(1f, (2 * c + 1f - 256f) / flModel, (2 * r + 1f - cyModel) / flModel, q)
+                m.cx[r * CW + c] = q[0] * 0.5f; m.cy[r * CW + c] = q[1] * 0.5f
+            }
+            m.key = key
+        }
+        val q = 0.25f * cam.f / flModel
+        val w = f.w; val h = f.h; val cw = (w + 1) / 2; val ch = (h + 1) / 2
+        fun four(p: ByteArray, x: Float, y: Float, ww: Int, hh: Int, row: Int, pix: Int): Byte {
+            val a = cl((x - q).toInt(), ww - 1) * pix; val b = cl((x + q).toInt(), ww - 1) * pix
+            val r0 = cl((y - q).toInt(), hh - 1) * row; val r1 = cl((y + q).toInt(), hh - 1) * row
+            return (((p[r0 + a].toInt() and 0xFF) + (p[r0 + b].toInt() and 0xFF) + (p[r1 + a].toInt() and 0xFF) + (p[r1 + b].toInt() and 0xFF) + 2) shr 2).toByte()
+        }
+        for (yo in 0 until H) for (xo in 0 until W) {
+            val i = yo * W + xo
+            out[base + ((yo and 1) + 2 * (xo and 1)) * PL + (yo shr 1) * CW + (xo shr 1)] = four(f.yArr, m.x[i], m.y[i], w, h, f.yRow, 1)
+        }
+        for (i in 0 until PL) {
+            out[base + 4 * PL + i] = four(f.uArr, m.cx[i], m.cy[i], cw, ch, f.uvRow, f.uvPix)
+            out[base + 5 * PL + i] = four(f.vArr, m.cx[i], m.cy[i], cw, ch, f.uvRow, f.uvPix)
+        }
+    }
 
     private fun cl(v: Int, hi: Int) = if (v < 0) 0 else if (v > hi) hi else v
 
@@ -137,8 +183,6 @@ class YuvWarper {
 
 class DrivingEngine(private val context: Context) {
     val small = smallComma
-    private val modelName = if (small) SMALL_MODEL else MODEL_NAME
-    private val ctxName = if (small) SMALL_CTX else CTX_NAME
     private val env = OrtEnvironment.getEnvironment()
     private var session: OrtSession? = null
     private var prev: OrtSession.Result? = null
@@ -149,9 +193,6 @@ class DrivingEngine(private val context: Context) {
     var onNpu = false
         private set
     private val inBuf: ByteBuffer = ByteBuffer.allocateDirect(Preprocess.INPUT_SIZE)
-
-    // Có trong assets thì chép ra, không thì tải từ máy chủ (chỉ lần đầu, khi chưa có cache NPU)
-    private fun ensureModelFile(): File = ModelFiles.ensure(context, modelName)
 
     private fun floatTensor(values: FloatArray, shape: LongArray): OnnxTensor {
         val fb = ByteBuffer.allocateDirect(values.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
@@ -187,31 +228,46 @@ class DrivingEngine(private val context: Context) {
         }
     }
 
-    fun load(): Long {
+    // Nạp từ cache NPU, chưa có thì biên dịch từ model gốc (có trong assets thì chép ra, không thì tải từ máy chủ)
+    private fun open(modelName: String, ctxName: String, tries: Int = 30): OrtSession {
         val ctxFile = File(context.filesDir, ctxName)
-        val t0 = SystemClock.elapsedRealtime()
-        var created = false
         if (ctxFile.exists()) {
             try {
-                session = env.createSession(ctxFile.absolutePath, options(false, ctxFile))
-                created = true
-                onNpu = true
+                return env.createSession(ctxFile.absolutePath, options(false, ctxFile))
             } catch (e: Throwable) {
                 // Cache hỏng hoặc không tương thích: xóa và biên dịch lại từ model gốc
                 Log.w("ModelInfo", "QNN cache lỗi, biên dịch lại", e)
                 ctxFile.delete()
             }
         }
-        if (!created) {
-            val mf = ensureModelFile()
-            session = try {
-                env.createSession(mf.absolutePath, options(true, ctxFile)).also { onNpu = true }
+        val mf = ModelFiles.ensure(context, modelName, tries)
+        try {
+            return env.createSession(mf.absolutePath, options(true, ctxFile))
+        } catch (e: Throwable) {
+            ctxFile.delete()
+            throw e
+        }
+    }
+
+    fun load(): Long {
+        val t0 = SystemClock.elapsedRealtime()
+        session = if (!small) open(MODEL_NAME, CTX_NAME).also { onNpu = true }      // bản lớn (756MB) quá nặng cho CPU: hỏng thì báo lỗi
+        else {
+            val noNew = File(context.filesDir, NO_NEW)
+            val fresh = if (noNew.exists()) null else try {
+                // Đã có sẵn bản cũ mà đang không có mạng (điện thoại vào Wi-Fi của cam): thử tải 1 lần rồi chạy bản cũ, không bắt chờ
+                open(SMALL_MODEL, SMALL_CTX, if (File(context.filesDir, OLD_CTX).exists()) 1 else 30)
             } catch (e: Throwable) {
-                // Máy không có NPU phù hợp: bản nhẹ chạy tạm bằng CPU. Bản lớn (756MB) quá nặng cho CPU nên báo lỗi.
-                ctxFile.delete()
-                if (!small) throw e
+                Log.w("ModelInfo", "comma.ai bản mới không chạy được, lùi về bản cũ", e)
+                // Chỉ nhớ khi model đã tải đủ mà NPU không nhận; tải hỏng vì mất mạng thì lần sau thử lại
+                if (File(context.filesDir, SMALL_MODEL).exists()) try { noNew.writeText("1") } catch (_: Throwable) {}
+                null
+            }
+            try {
+                (fresh ?: open(OLD_MODEL, OLD_CTX)).also { onNpu = true }
+            } catch (e: Throwable) {
                 Log.w("ModelInfo", "comma.ai không chạy được trên NPU, dùng CPU", e)
-                env.createSession(mf.absolutePath, OrtSession.SessionOptions())
+                env.createSession(ModelFiles.ensure(context, OLD_MODEL).absolutePath, OrtSession.SessionOptions())
             }
         }
         desireT = floatTensor(FloatArray(8), longArrayOf(8))

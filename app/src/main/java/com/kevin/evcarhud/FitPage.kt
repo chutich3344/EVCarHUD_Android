@@ -66,7 +66,7 @@ private class Wire {
 
 // Căn hai vạch ngay trên hình camera. imgTop, imgH: chỗ hình đang nằm trên sân khấu (đơn vị 400).
 @Composable
-internal fun FitPage(r: Runner, imgTop: Float, imgH: Float, left: Dp, right: Dp, autoStart: Boolean, onDone: () -> Unit) {
+internal fun FitPage(r: Runner, imgTop: Float, imgH: Float, left: Dp, right: Dp, autoStart: Boolean, onReal: () -> Unit, onDone: () -> Unit) {
     val fit = r.fit
     val done = fit?.done == true
     var held by remember { mutableStateOf("") }
@@ -107,7 +107,7 @@ internal fun FitPage(r: Runner, imgTop: Float, imgH: Float, left: Dp, right: Dp,
         Wires(hor, yHor, if (held == "hor") Amber else if (fit?.hor == 1f) Lock else Sky)
         Wires(hood, yHood, if (held == "hood") Amber else if (fit?.hood == 1f) Lock else Color.White)
         Handle("Chân trời", (horA * 100).roundToInt(), yHor, right, Sky, held == "hor", fit?.hor == 1f, HOR_MIN..HOR_MAX, r.horizon,
-            { held = if (it) "hor" else ""; if (it) r.stopFit(undo = false) else r.savePrefs() },
+            { held = if (it) "hor" else ""; if (it) r.stopFit(undo = false) else r.horizonByHand() },
             { dy, x -> hor.x = x; r.horizon = (r.horizon + dy / imgH).coerceIn(HOR_MIN, HOR_MAX) })
         Handle("Mép capo", (hoodA * 100).roundToInt(), yHood, right, Color.White, held == "hood", fit?.hood == 1f, HOOD_MIN..HOOD_MAX, r.hoodCut,
             { held = if (it) "hood" else ""; if (it) { r.stopFit(undo = false); r.hoodAuto = false } else r.savePrefs() },
@@ -119,7 +119,8 @@ internal fun FitPage(r: Runner, imgTop: Float, imgH: Float, left: Dp, right: Dp,
             Box(Modifier.weight(1f))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (done) { Pill("Căn lại") { r.startFit() }; Pill("Xong", color = Blue, onClick = onDone) }
-                else Pill(if (fit != null) "Dừng" else "Tự căn", color = Blue) { if (fit != null) r.stopFit(undo = true) else r.startFit() }
+                else if (fit == null) Pill("Số mét sai?", onClick = onReal)
+                if (!done) Pill(if (fit != null) "Dừng" else "Tự căn", color = Blue) { if (fit != null) r.stopFit(undo = true) else r.startFit() }
             }
         }
     }

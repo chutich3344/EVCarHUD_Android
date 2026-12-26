@@ -64,6 +64,7 @@ internal fun alertText(kind: String, level: Int, cls: Int, left: Boolean): Tripl
     val who = when (cls) { 0 -> "Người phía trước"; 1, 3 -> "Xe máy phía trước"; else -> "Xe phía trước" }
     return when (kind) {
         "cutin" -> Triple(if (level >= 2) "Phanh!" else "Chú ý", "Xe cắt đầu " + if (left) "bên trái" else "bên phải", icon)
+        "red" -> Triple("Đèn đỏ", "Giảm tốc, chuẩn bị dừng", "")
         "tail", "gap" -> Triple(if (level >= 2) "Giảm tốc!" else "Giữ khoảng cách", if (level >= 2) "Quá gần xe trước" else who, icon)
         else -> Triple(if (level >= 2) "Phanh!" else "Giữ khoảng cách", who, icon)
     }
@@ -106,11 +107,12 @@ internal fun DriveHud(v: DriveView, left: androidx.compose.ui.unit.Dp, right: an
         }
         Row(Modifier.weight(1f).padding(end = 64.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
             if (v.limit > 0) LimitSign(v.limit)
-            if (v.seen == 11) StopSign() else if (v.seen == 9) LightSign()
+            if (v.seen == 11) StopSign() else if (v.seen == 9 || v.seen in 91..93) LightSign(v.seen - 91)
         }
     }
 }
 
+private val LAMP = listOf(Color(0xFFFF1744), Color(0xFFFFC400), Color(0xFF00E676))     // đỏ, vàng, xanh
 // Biển camera vừa đọc được
 @Composable
 private fun LimitSign(limit: Int) = Box(Modifier.pop(limit).size(62.dp), contentAlignment = Alignment.Center) {
@@ -122,9 +124,9 @@ private fun StopSign() = Box(Modifier.pop().size(58.dp), contentAlignment = Alig
     Glyph("M30 2H70L98 30V70L70 98H30L2 70V30Z", 100f, 58.dp, color = Color(0xFFD32F2F)); T("STOP", 16, weight = 800, maxLines = 1)
 }
 @Composable
-private fun LightSign() = Canvas(Modifier.pop().size(26.dp, 58.dp).semantics { contentDescription = "Có đèn giao thông" }) {
+private fun LightSign(on: Int) = Canvas(Modifier.pop().size(26.dp, 58.dp).semantics { contentDescription = when (on) { 0 -> "Đèn đỏ"; 1 -> "Đèn vàng"; 2 -> "Đèn xanh"; else -> "Có đèn giao thông" } }) {
     drawRoundRect(Color(0xFF26303A), cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx()))
-    for (i in 0..2) drawCircle(Color(0xFF9FB0BA), 6.5.dp.toPx(), Offset(size.width / 2, size.height * (.2f + .3f * i)))
+    for (i in 0..2) drawCircle(if (i == on) LAMP[i] else Color(if (on in 0..2) 0xFF46535E else 0xFF9FB0BA), 6.5.dp.toPx(), Offset(size.width / 2, size.height * (.2f + .3f * i)))
 }
 
 /* ---------- Màn báo và dòng ghi chú ---------- */

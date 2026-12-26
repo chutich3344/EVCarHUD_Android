@@ -12,13 +12,46 @@ import android.os.SystemClock
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 // f, cx, cy tính theo pixel ảnh nguồn; scale = kích thước hiển thị / kích thước nguồn
-class Cam(val f: Float, val cx: Float, val cy: Float, val scale: Float)
+// (cx, cy) là chỗ hướng "thẳng tới trước, ngang mặt đường" hiện trên ảnh, tức chân trời.
+// fish: ống kính mắt cá như cam 70mai (bán kính ảnh = f x góc, giống app 0.1.237), tâm ống kính ở giữa khung w x h.
+// Khi đó cam ngước lên bao nhiêu phải xoay hướng nhìn đúng bấy nhiêu độ, không dời hình như ống kính thường được.
+class Cam(val f: Float, val cx: Float, val cy: Float, val scale: Float, private val fish: Boolean = false, w: Int = 0, h: Int = 0) {
+    private val mx = w / 2f; private val my = h / 2f
+    private val cp = kotlin.math.cos((cy - my) / f); private val sp = kotlin.math.sin((cy - my) / f)
+    private val cq = kotlin.math.cos((cx - mx) / f); private val sq = kotlin.math.sin((cx - mx) / f)
+
+    // Điểm trên đường (x tới trước, y sang phải, z xuống dưới) -> pixel ảnh gốc
+    fun toPixel(x: Float, y: Float, z: Float, out: FloatArray) {
+        if (!fish) { out[0] = cx + f * y / x; out[1] = cy + f * z / x; return }
+        val a = x * cp - z * sp; val c = x * sp + z * cp
+        val fwd = a * cq - y * sq; val side = a * sq + y * cq
+        val r = kotlin.math.hypot(side, c)
+        val k = if (r < 1e-6f) f / max(1e-6f, fwd) else f * kotlin.math.atan2(r, fwd) / r
+        out[0] = mx + side * k; out[1] = my + c * k
+    }
+
+    // Pixel ảnh gốc -> hướng nhìn: [0] lệch ngang, [1] xuống dưới, cho mỗi mét tới trước
+    fun ray(u: Float, v: Float): FloatArray {
+        if (!fish) return floatArrayOf((u - cx) / f, (v - cy) / f)
+        val dx = u - mx; val dy = v - my
+        val r = kotlin.math.hypot(dx, dy)
+        val s = if (r < 1e-3f) 1f / f else kotlin.math.sin(r / f) / r
+        val fwd = kotlin.math.cos(r / f); val side = dx * s; val c = dy * s
+        val a = fwd * cq + side * sq
+        val x = max(0.05f, a * cp + c * sp)
+        return floatArrayOf((side * cq - fwd * sq) / x, (c * cp - a * sp) / x)
+    }
+
+    // Bề ngang hộp tính theo góc nhìn, ở giữa chiều cao hộp
+    fun wide(x1: Float, x2: Float, y: Float) = ray(x2, y)[0] - ray(x1, y)[0]
+}
 
 object HudRenderer {
     private const val LANE = 0
@@ -47,20 +80,33 @@ object HudRenderer {
     private const val WARN_HEADWAY_S = 1.0f     // s: bám đuôi nguy hiểm khi (khoảng cách / tốc độ xe) nhỏ hơn mức này
     private const val CRAWL_SPEED = 5.5f        // m/s (~20 km/h): dưới mức này coi là kẹt xe / bò, không báo theo khoảng cách đơn thuần
     private const val MIN_CLOSING = 0.3f        // m/s: tốc độ áp sát tối thiểu để tính là "đang lao tới"
-    private const val TTC_DANGER = 1.8f         // s: dưới mức này -> nguy hiểm (tiếng tít + viền đỏ)
+    private const val TTC_DANGER = 2.0f         // s: dưới mức này -> nguy hiểm (tiếng tít + viền đỏ)
     private const val TTC_CAUTION = 3.5f        // s: dưới mức này -> chú ý (chỉ viền vàng, không tiếng)
     private const val SIGN_MIN_H = 0.035f      // chiều cao tối thiểu của biển/đèn so với chiều cao ảnh
+    private const val LIGHT_MIN_H = 0.02f
+    private const val LIGHT_TALL = 0.9f         // m: chiều cao hộp đèn 3 bóng, để ước lượng còn cách bao xa
+    private const val RED_BRAKE = 1.5f          // m/s²: muốn dừng trước đèn đỏ phải phanh mạnh hơn mức này thì nhắc
     private const val NEAR_DIST = 1.5f          // m: quá gần mà vẫn đang áp sát -> nguy hiểm
     private const val TIGHT_MARGIN = 0.15f      // nới dải quỹ đạo khi xét vật cản KHÔNG phải xe dẫn đầu (xe máy chạy sát bên không tính)
-    private const val HIST = 16
     private const val CUTIN_MIN_SPEED = 2.8f    // m/s (~10 km/h): xe mình phải đang chạy
     private const val CUTIN_RANGE_M = 15f       // chỉ xét xe trong tầm 15 m
     private const val CUTIN_DANGER_M = 7f       // gần hơn: nguy hiểm (đỏ + tiếng)
     private const val CUTIN_LAT_MS = 0.6f       // vận tốc ngang tối thiểu hướng vào đầu xe (m/s)
     private const val CUTIN_T_S = 1.2f          // sẽ chạm dải đường của mình trong vòng 1,2 s
     private const val CUTIN_MAX_YAW = 0.06f     // đang ôm cua / đánh lái thì bỏ qua (mọi vật trôi ngang trong ảnh)
-    private const val WIN_MIN_US = 300_000L     // cửa sổ tính tốc độ áp sát: 0,3 – 0,9 s
-    private const val WIN_MAX_US = 900_000L
+    private const val BUMPER_M = 1.5f           // m: camera sau kính lái cách mũi xe chừng này, thời gian tới va chạm tính từ mũi xe
+    private const val STOP_GAP_M = 6f           // m: vạch dừng nằm trước cột đèn
+    private const val EGO_ID = -3               // mã dành cho tốc độ xe mình (để biết đang phanh)
+    private const val REACT_S = 1.5f            // s: thời gian người lái kịp phản ứng
+    private const val BRAKE_MS2 = 6.5f          // m/s²: phanh gấp trên đường khô
+    private const val BRAKE_RAIN = 4.5f         // m/s²: đường ướt
+    private const val TTC_SLOW = 1.3f           // s: áp sát dưới 3 m/s (kẹt xe nhích từng chút) thì nhấp phanh là dừng, chưa cần kêu
+    private const val TTC_MAX_DANGER = 3.6f     // s: áp sát nhanh cỡ nào cũng không kêu sớm hơn mức này
+    private const val HALF_CAR = 0.9f           // m: nửa bề ngang xe mình
+    private const val SIDE_RANGE_M = 45f        // m: vật bên hông xa hơn mức này đo ngang chưa đủ chắc
+    private const val SIDE_CAR_M = 25f          // m: riêng ô tô, xe tải (hộp to, mép hộp rung nhiều)
+    private const val SIDE_TTC = 2.6f           // s: người / xe băng ngang, sắp gặp nhau trong chừng này thì báo đỏ
+    private const val LEAD_ID = -2              // mã chuyển động dành cho xe dẫn đầu của comma.ai
     private const val ZONE_MARGIN = 0.25f   // nới dải làn mỗi bên theo tỉ lệ bề rộng làn (xe lấn một nửa vẫn tính)
     private const val HOOD_EDGE = 0.02f     // hộp có đáy cách mép capo < 2% chiều cao ảnh coi là "chạm capo"
     private const val HOOD_WIDE = 0.6f      // hộp chạm mép dưới và rộng hơn 60% khung = chính capo / taplo, không phải xe
@@ -106,6 +152,7 @@ object HudRenderer {
     private var seenCls = -1                     // biển STOP / đèn giao thông camera vừa thấy
     private var seenAt = 0L
     private const val SEEN_MS = 4000L
+    private const val LIGHT_MS = 1500L           // màu đèn đổi nhanh: chỉ giữ 1,5 giây
     fun consumeLeadMoved(): Boolean { val v = leadMovedFlag; leadMovedFlag = false; return v }
     // Biển giới hạn tốc độ đọc được (model YOLO riêng có lớp biển tốc độ); 0 = chưa thấy
     @Volatile var signLimit = 0
@@ -116,13 +163,13 @@ object HudRenderer {
     @Volatile var calibGround = Float.NaN
         private set
 
-    // ---- Tốc độ áp sát của vật cản gần nhất (dùng pts video, không dùng đồng hồ thật) ----
-    private val histT = LongArray(HIST)
-    private val histD = FloatArray(HIST)
-    private var histN = 0
-    private var histHead = 0
-    private var dSmooth = Float.NaN
-    private var closingSmooth = 0f
+    // ---- Chuyển động của từng vật (dùng pts video, không dùng đồng hồ thật) ----
+    private val motion = Motion()
+    private var lastDets: List<Detection>? = null
+    private var egoAt = 0L
+    private var redScans = 0           // số lần quét liền thấy đèn đỏ
+    private var egoBrake = 0f          // m/s², dương = xe mình đang giảm tốc
+    private var lastOut: FloatArray? = null
     private var lastPts = -1L
     // Theo dõi "xe trước đã chạy"
     private var stopSince = -1L
@@ -132,51 +179,88 @@ object HudRenderer {
     private var movedFired = false
 
     // Gọi khi bắt đầu chạy video mới
+    // Xe chỉ comma.ai thấy, YOLOX không khoanh được: đo ổn định liên tục SOLO_US mới hiện số. Camera không nhìn ra đường
+    // (chĩa xuống sàn, che ống kính) thì comma.ai đoán bừa, số nhảy lung tung. Cảnh báo không đi qua bộ lọc này.
+    private var soloD = Float.NaN
+    private var soloSince = 0L
+    private const val SOLO_US = 700_000L
+    private const val SOLO_MAX_M = 100f
+    private fun soloSteady(d: Float, pts: Long): Boolean {
+        if (soloD.isNaN() || abs(d - soloD) > max(3f, soloD * 0.15f)) soloSince = pts
+        soloD = d
+        return d <= SOLO_MAX_M && pts - soloSince >= SOLO_US
+    }
+
     fun resetRisk() {
         stopSince = -1L
-        histN = 0; histHead = 0
-        dSmooth = Float.NaN
-        closingSmooth = 0f
+        soloD = Float.NaN
+        motion.reset()
+        lastDets = null; lastOut = null; egoBrake = 0f; egoAt = 0L; redScans = 0
         lastPts = -1L
     }
 
-    // d = khoảng cách vật cản gần nhất (m), NaN nếu không có. Trả về m/s, dương = đang lại gần.
-    private fun trackClosing(ptsUs: Long, d: Float): Float {
-        if (d.isNaN() || (lastPts >= 0 && ptsUs < lastPts)) {
-            resetRisk()
-            lastPts = ptsUs
-            return 0f
+    // Lệch ngang của đường đi dự kiến ở khoảng cách x (m, dương = bên phải)
+    private fun planYAt(o: FloatArray, x: Float): Float {
+        for (p in 1 until 33) {
+            val b = PLAN + p * 15; val a = b - 15
+            if (o[b] >= x && o[b] > o[a]) return o[a + 1] + (o[b + 1] - o[a + 1]) * ((x - o[a]) / (o[b] - o[a])).coerceIn(0f, 1f)
         }
-        lastPts = ptsUs
-        // Nhảy khoảng cách lớn = đổi sang vật cản khác: bỏ lịch sử cũ
-        if (dSmooth.isNaN() || abs(d - dSmooth) > 4f) {
-            histN = 0; histHead = 0
-            closingSmooth = 0f
-            dSmooth = d
-        } else {
-            dSmooth += 0.5f * (d - dSmooth)
-        }
-        histT[histHead] = ptsUs
-        histD[histHead] = dSmooth
-        histHead = (histHead + 1) % HIST
-        if (histN < HIST) histN++
+        return o[PLAN + 32 * 15 + 1]
+    }
 
-        var oldAge = 0L
-        var oldD = dSmooth
-        for (i in 0 until histN) {
-            val age = ptsUs - histT[i]
-            if (age in WIN_MIN_US..WIN_MAX_US && age > oldAge) { oldAge = age; oldD = histD[i] }
+    // Ghi thêm một lần đo cho mỗi vật khi AI vừa có kết quả mới (các khung ở giữa dùng lại kết quả cũ thì không đo thêm)
+    private fun feedMotion(o: FloatArray, cam: Cam, dets: List<Detection>, ptsUs: Long, vEgo: Float, leadD: Float, leadY: Float) {
+        if (lastPts >= 0 && ptsUs < lastPts) motion.reset()
+        lastPts = ptsUs
+        if (ptsUs - egoAt >= 80_000L || ptsUs < egoAt) {
+            egoAt = ptsUs
+            val e = motion.put(EGO_ID, ptsUs, vEgo, 0f)
+            egoBrake = if (e.closing.isNaN()) 0f else e.closing - 0.5f * e.closingErr
         }
-        if (oldAge > 0L) {
-            val raw = (oldD - dSmooth) / (oldAge / 1e6f)
-            closingSmooth = 0.5f * closingSmooth + 0.5f * raw
+        if (dets !== lastDets) {
+            lastDets = dets
+            for (d in dets) {
+                if (d.id < 0 || !d.fresh || d.cut || d.cls == 9 || d.cls == 11 || isSpeedSign(d.cls)) continue
+                val m = objDist(cam, d)
+                if (m < 120f) {
+                    // Lệch ngang tính tới MÉP gần đường đi nhất của hộp: tâm hộp trôi theo hông xe khi tới gần nên hay báo nhầm xe đỗ
+                    val row = (d.y1 + d.y2) / 2f
+                    val a = cam.ray(d.x1, row)[0] * m; val b = cam.ray(d.x2, row)[0] * m; val py = planYAt(o, m)
+                    val left = a + b < 2f * py
+                    var e = if (left) b else a
+                    // Xe bên cạnh lộ cả hông: mép trong của hộp là đầu XA của xe, nhìn gần đường mình hơn thật và cứ nhích
+                    // vào khi mình tới gần. Trả lại đúng chỗ theo chiều dài thường gặp của loại xe.
+                    val len = classLength(d.cls)
+                    e = if (left == (e < 0f)) e * (1f + len / m) - planYAt(o, m + len) else e - py
+                    // Vật đang đè lên giữa đường đi thì tính là 0 (luật xe trước lo), khỏi lẫn trái với phải
+                    motion.put(d.id, ptsUs, m, if (left) min(e, 0f) else max(e, 0f))
+                }
+            }
         }
-        return closingSmooth
+        if (o !== lastOut) {
+            lastOut = o
+            if (!leadD.isNaN()) motion.put(LEAD_ID, ptsUs, leadD, leadY - planYAt(o, leadD))
+        }
+        motion.prune(ptsUs)
+    }
+
+    // Ngưỡng đỏ (giây tới va chạm): đủ cho người lái phản ứng rồi phanh gấp. Áp sát càng nhanh càng phải báo sớm;
+    // mức cố định 1,8 giây chỉ đủ khi áp sát dưới khoảng 30 km/h.
+    private fun dangerTtc(closing: Float, rain: Boolean): Float =
+        (REACT_S + closing / (2f * (if (rain) BRAKE_RAIN else BRAKE_MS2))).coerceIn(if (closing < 3f) TTC_SLOW else if (rain) TTC_DANGER_RAIN else TTC_DANGER, TTC_MAX_DANGER)
+
+    private fun median(a: Float, b: Float, c: Float): Float {      // bỏ qua số chưa có (NaN)
+        if (a.isNaN()) return if (b.isNaN()) c else if (c.isNaN()) b else min(b, c)
+        if (b.isNaN()) return if (c.isNaN()) a else min(a, c)
+        if (c.isNaN()) return min(a, b)
+        return max(min(a, b), min(max(a, b), c))
     }
 
     private fun proj(c: Cam, x: Float, y: Float, z: Float): PointF? {
         if (x < 3f) return null
-        return PointF((c.cx + c.f * y / x) * c.scale, (c.cy + c.f * z / x) * c.scale)
+        val q = FloatArray(2)
+        c.toPixel(x, y, z, q)
+        return PointF(q[0] * c.scale, q[1] * c.scale)
     }
 
     private fun pathOf(pts: List<PointF?>): Path {
@@ -216,6 +300,7 @@ object HudRenderer {
     private val redFill = fillP(0xFFD32F2F)
     private val bodyFill = fillP(0xFF37474F)
     private val lampFill = fillP(0xFF78909C)
+    private val LAMP = intArrayOf(0xFFFF1744.toInt(), 0xFFFFC400.toInt(), 0xFF00E676.toInt())
     private val badgeRing = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val badgeNum = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.DEFAULT_BOLD; color = 0xFFFFFFFF.toInt(); textAlign = Paint.Align.CENTER
@@ -349,8 +434,17 @@ object HudRenderer {
 
     // Khoảng cách ước lượng từ điểm tiếp đất của hộp (mặt đường phẳng, camera cao camH)
     private fun groundDist(cam: Cam, d: Detection): Float {
-        val dy = d.y2 - cam.cy
-        return if (dy < 2f) Float.MAX_VALUE else cam.f * camH / dy
+        val down = cam.ray((d.x1 + d.x2) / 2f, d.y2)[1]
+        return if (down * cam.f < 2f) Float.MAX_VALUE else camH / down
+    }
+
+    // Chiều dài thân xe để bù phần hông lộ ra (m), lấy thấp hơn thật cho chắc
+    private fun classLength(c: Int): Float = when (c) {
+        2 -> 3.2f
+        5 -> 7.5f
+        7 -> 5f
+        1, 3 -> 1.3f
+        else -> 0f
     }
 
     // Bề ngang thật theo loại (m), để đo khoảng cách theo bề rộng hộp (nhìn từ phía sau)
@@ -365,8 +459,8 @@ object HudRenderer {
         val g = groundDist(cam, d)
         val wr = classWidth(d.cls)
         val bw = d.x2 - d.x1
-        val edge = d.x1 < 2f || (lastSrcW > 0f && d.x2 > lastSrcW - 2f)
-        val wd = if (wr > 0f && bw > 4f && !edge) cam.f * wr / bw else Float.NaN
+        val edge = d.cut || d.x1 < 2f || (lastSrcW > 0f && d.x2 > lastSrcW - 2f)
+        val wd = if (wr > 0f && bw > 4f && !edge) wr / cam.wide(d.x1, d.x2, (d.y1 + d.y2) / 2f) else Float.NaN
         return when {
             wd.isNaN() -> g
             g == Float.MAX_VALUE -> wd
@@ -578,7 +672,10 @@ object HudRenderer {
         } else {
             val bw = r * 0.95f
             canvas.drawRoundRect(RectF(cx - bw / 2f, cy - r, cx + bw / 2f, cy + r), r * 0.25f, r * 0.25f, bodyFill)
-            for (i in -1..1) canvas.drawCircle(cx, cy + i * r * 0.62f, r * 0.24f, lampFill)
+            for (i in -1..1) {
+                lampFill.color = if (cls == 92 + i) LAMP[i + 1] else 0xFF78909C.toInt()
+                canvas.drawCircle(cx, cy + i * r * 0.62f, r * 0.24f, lampFill)
+            }
         }
     }
 
@@ -664,6 +761,7 @@ object HudRenderer {
         camState: Int = 0,               // icon CAMERA: 0 tốt, 1 chậm, 2 mất kết quả nhận diện
         perfText: String = "",           // góc trái dưới, trên vạch capo: nhiệt CPU, pin, nhịp comma / YOLOX
         perfHot: Boolean = false,        // CPU >= 70°C: dòng trên chuyển đỏ
+        lagS: Float = 0f,                // ảnh đang xét cũ bao nhiêu giây so với thực tế (trễ camera Wi-Fi + AI), để bù khi tính thời gian va chạm
         labels: Boolean = true           // false: chỉ vẽ mặt đường, phần chữ vẽ riêng bằng drawLabels / drawMark
     ): Int {
         if (o.size < 2054) return 0
@@ -781,7 +879,9 @@ object HudRenderer {
                 val bw = d.x2 - d.x1
                 val bh = d.y2 - d.y1
                 // Lọc nhận nhầm: biển/đèn thật nằm phía trên đường chân trời, đủ lớn, đúng tỉ lệ
-                if (bh < SIGN_MIN_H * imgH || bx < 0.15f * midW || bx > 0.85f * midW) continue
+                // Đèn đã đọc được màu thì nhận từ xa hơn (nhỏ hơn): màu là bằng chứng đó đúng là đèn đang bật
+                val minH = if (d.light > 0) LIGHT_MIN_H else SIGN_MIN_H
+                if (bh < minH * imgH || bx < 0.15f * midW || bx > 0.85f * midW) continue
                 if (d.y2 > cam.cy + 0.03f * imgH) continue            // đèn hậu, biển trên xe, vật đỏ dưới tầm nhìn
                 if (d.cls == 11 && (bw / bh < 0.7f || bw / bh > 1.4f)) continue   // STOP gần vuông
                 val cur = sign
@@ -810,6 +910,8 @@ object HudRenderer {
         val vEgo = warnSpeedKmh / 3.6f
         var dNear = Float.NaN
         var nearDet: Detection? = null
+        var boxNear = Float.NaN          // vật gần nhất trên đường đi mà YOLOX khoanh được
+        var boxDet: Detection? = null
         if (hasLead) { dNear = lx; nearDet = leadDet }
         for (d in focus) {
             if (d === leadDet) continue
@@ -817,9 +919,28 @@ object HudRenderer {
             val py = d.y2 * cam.scale
             if (!inBand(pl, pr, px, py, TIGHT_MARGIN)) continue   // chỉ vật cản thật sự trên quỹ đạo
             val gd = objDist(cam, d)
+            if (boxNear.isNaN() || gd < boxNear) { boxNear = gd; boxDet = d }
             if (dNear.isNaN() || gd < dNear) { dNear = gd; nearDet = d }
         }
-        val closing = trackClosing(ptsUs, dNear)
+        val newDets = dets !== lastDets
+        feedMotion(o, cam, dets, ptsUs, vEgo, if (hasLead) lx else Float.NaN, if (hasLead) o[LEAD + 1] else 0f)
+        val leadM0 = if (hasLead) motion.get(LEAD_ID) else null
+        // Xe chỉ comma.ai thấy, YOLOX không khoanh được: đo ổn định 0,7 giây mới tính (camera chĩa bậy thì comma.ai đoán lung tung)
+        val solo = hasLead && nearDet == null
+        val steady = solo && soloSteady(lx, ptsUs)
+        if (!solo) soloD = Float.NaN
+        val rain = roadMode == MODE_RAIN
+        // Mình đang chuyển làn tránh nó: tới chỗ xe trước thì đường đi dự kiến đã lệch hẳn sang bên
+        val leaving = hasLead && nearDet === leadDet && lx > 6f && abs(o[LEAD + 1] - planYAt(o, lx)) > 2.1f
+        // Tốc độ áp sát của một vật trên đường đi: lấy số giữa của ba cách đo (hộp YOLOX, khoảng cách comma.ai, tốc độ xe trước theo comma.ai)
+        fun closingOf(d: Detection?): Float {
+            val m = d?.let { motion.get(it.id) }
+            val box = m?.closing ?: Float.NaN
+            if (d !== leadDet || leadM0 == null) return if (box.isNaN()) 0f else box - m!!.closingErr
+            val c = median(box, leadM0.closing, if (leadM0.samples >= 3) vEgo - o[LEAD + 2] else Float.NaN)
+            return if (c.isNaN()) 0f else c
+        }
+        val closing = if (dNear.isNaN()) 0f else closingOf(nearDet)
         var level = 0
         riskDist = dNear
         riskClosing = closing
@@ -829,17 +950,28 @@ object HudRenderer {
         riskReason = ""
         riskKind = ""
         calibGround = (leadDet ?: nearDet)?.let { groundDist(cam, it) }?.takeIf { it < 200f } ?: Float.NaN
-        if (!dNear.isNaN() && vEgo >= WARN_MIN_SPEED) {
-            val ttc = if (closing > MIN_CLOSING) dNear / closing else Float.MAX_VALUE
-            if (ttc < Float.MAX_VALUE) riskTtc = ttc
+        if (!dNear.isNaN() && vEgo >= WARN_MIN_SPEED && (!solo || steady) && !leaving) {
+            val dHit = max(0.1f, dNear - BUMPER_M - max(0f, closing) * lagS)       // mũi xe còn cách bao nhiêu, ngay lúc này
             val crawl = vEgo < CRAWL_SPEED
-            val rain = roadMode == MODE_RAIN
+            // Xe trước đang phanh thì tốc độ áp sát còn tăng: tính luôn gia tốc của nó (comma.ai đo) vào thời gian va chạm
+            val brake = if (leadM0 != null && nearDet === leadDet && leadM0.samples >= 4 && o[LEAD + 2] > 1f) (-0.8f * o[LEAD + 3]).coerceIn(0f, 6f) else 0f
+            val grow = if (brake > 1.2f && closing > -1f && !crawl) brake else 0f
+            val ttc = when {
+                grow > 0f -> { val c = max(closing, 0f); (sqrt(c * c + 2f * grow * dHit) - c) / grow }
+                closing > MIN_CLOSING -> dHit / closing
+                else -> Float.MAX_VALUE
+            }
+            if (ttc < Float.MAX_VALUE) riskTtc = ttc
+            // Mình đang phanh đủ mạnh để dừng kịp: chỉ nhắc vàng, không kêu
+            // Tốc độ áp sát là số trung bình của 0,9 giây vừa rồi nên khi đang phanh nó luôn cao hơn lúc này: trừ phần đã phanh được
+            val cNow = max(0f, closing - egoBrake * 0.45f)
+            val braking = egoBrake > (if (crawl) 0.5f else 1f) && grow == 0f && cNow * cNow / (2f * egoBrake) < dHit - (if (crawl) 0.3f else 1f)
             val limit = max(WARN_MIN_DIST, vEgo * (if (rain) HEADWAY_RAIN_S else WARN_HEADWAY_S))
             val gap = modeGap(roadMode, warnSpeedKmh)
-            val ttcDanger = if (rain) TTC_DANGER_RAIN else TTC_DANGER
-            val ttcCaution = if (rain) TTC_CAUTION_RAIN else TTC_CAUTION
+            val ttcDanger = dangerTtc(max(0f, closing) + grow * 0.8f, rain)
+            val ttcCaution = if (crawl && closing < 3f) ttcDanger + 0.7f else max(if (rain) TTC_CAUTION_RAIN else TTC_CAUTION, ttcDanger + 1f)
             level = when {
-                ttc < ttcDanger -> 2
+                ttc < ttcDanger && !braking -> 2
                 dNear < NEAR_DIST && closing > MIN_CLOSING -> 2
                 !crawl && dNear < limit * 0.6f && closing > -0.5f -> 2   // bám đuôi rất sát khi chạy nhanh
                 ttc < ttcCaution -> 1
@@ -867,40 +999,64 @@ object HudRenderer {
             }
         }
 
-        // Xe cắt đầu: xe đang ở ngoài dải đường của mình nhưng di chuyển ngang vào trong, sẽ chạm dải trong ~1,2 s
+        // Vật từ bên hông sắp vào đường đi: xe cắt đầu, người / xe băng ngang
         cutInLeft = false
-        if (vEgo >= CUTIN_MIN_SPEED && abs(o[POSE + 5]) < CUTIN_MAX_YAW) {
+        if (vEgo >= CUTIN_MIN_SPEED) {
             var cut: Detection? = null
             var cutD = Float.MAX_VALUE
+            var cutLv = 0
             var cutLeft = false
-            val s = cam.scale
             for (d in objs) {
                 if (d.id < 0 || d === nearDet) continue
-                val gd = objDist(cam, d)
-                if (gd > CUTIN_RANGE_M) continue
-                val band = bandAt(pl, pr, d.y2 * s) ?: continue
-                val bx1 = d.x1 * s
-                val bx2 = d.x2 * s
-                val fromLeft = bx2 < band[0]
-                if (!fromLeft && bx1 <= band[1]) continue          // đã nằm trong dải: luật thường xử lý
-                val gapPx = if (fromLeft) band[0] - bx2 else bx1 - band[1]
-                val toward = (if (fromLeft) d.vx else -d.vx) * s    // px hiển thị / s, dương = đang vào
-                if (toward <= 0f) continue
-                val latMs = toward / s * gd / cam.f
-                if (latMs >= CUTIN_LAT_MS && gapPx / toward <= CUTIN_T_S && gd < cutD) { cut = d; cutD = gd; cutLeft = fromLeft }
-            }
-            if (cut != null) {
-                val lv = if (cutD < CUTIN_DANGER_M) 2 else 1
-                if (lv > level) {
-                    level = lv
-                    riskKind = "cutin"
-                    riskReason = "xe cắt đầu " + (if (cutLeft) "bên trái" else "bên phải")
-                    riskDist = cutD
-                    riskCls = cut.cls
-                    riskBox = cut
-                    cutInLeft = cutLeft
-                    nearDet = cut
+                val m = motion.get(d.id) ?: continue
+                if (m.lateral.isNaN() || m.samples < 4) continue
+                val big = d.cls == 2 || d.cls == 5 || d.cls == 7
+                if (m.dist > (if (big) SIDE_CAR_M else SIDE_RANGE_M)) continue
+                val left0 = m.side < 0f
+                val toward = (if (left0) m.lateral else -m.lateral) - 1.5f * m.lateralErr     // trừ sai số đo: chắc chắn đang vào mới tính
+                if (toward < CUTIN_LAT_MS) continue
+                val wide = cam.wide(d.x1, d.x2, (d.y1 + d.y2) / 2f) * m.dist
+                val gapM = abs(m.side) - HALF_CAR                 // còn cách dải xe mình bao nhiêu mét theo chiều ngang
+                if (gapM < -0.2f) continue                               // đã nằm trong dải: luật ở trên xử lý
+                val tIn = max(0f, gapM) / toward - lagS
+                val cl = m.closing - 0.5f * m.closingErr
+                val dHit = max(0.1f, m.dist - BUMPER_M - max(0f, cl) * lagS)
+                if (big && cl > vEgo + 3f) continue                     // ô tô ngược chiều ở làn bên
+                val ttc = if (cl > MIN_CLOSING) dHit / cl else Float.MAX_VALUE
+                val tOut = (abs(m.side) + wide + HALF_CAR) / toward - lagS
+                val danger = min(dangerTtc(max(0f, cl), rain) + 0.4f, SIDE_TTC)
+                val lv = when {
+                    // tới nơi đúng lúc vật còn ở trước mũi xe
+                    ttc < danger && ttc > tIn - 0.3f && ttc < tOut + 0.3f -> 2
+                    // xe cùng chiều chen vào sát mũi xe
+                    m.dist < CUTIN_DANGER_M && tIn < CUTIN_T_S && cl > -1f && toward * CUTIN_T_S > gapM + 0.3f -> 2
+                    ttc < danger + 1f && ttc > tIn - 0.3f && ttc < tOut + 0.3f -> 1
+                    m.dist < CUTIN_RANGE_M && tIn < CUTIN_T_S && cl > -1f && toward * CUTIN_T_S > gapM + 0.3f -> 1
+                    else -> 0
                 }
+                if (newDets) m.into = if (lv > 0) m.into + 1 else 0
+                if (m.into < 2) continue                                // hai lần quét liền cùng thấy đang vào mới tính
+                if (lv > cutLv || lv == cutLv && lv > 0 && m.dist < cutD) { cut = d; cutD = m.dist; cutLv = lv; cutLeft = left0 }
+            }
+            if (cut != null && cutLv > level) {
+                level = cutLv
+                riskKind = "cutin"
+                riskReason = "xe cắt đầu " + (if (cutLeft) "bên trái" else "bên phải")
+                riskDist = cutD
+                riskCls = cut.cls
+                riskBox = cut
+                cutInLeft = cutLeft
+                nearDet = cut
+            }
+        }
+
+        // Đèn đỏ phía trước mà xe mình chưa giảm tốc: nhắc vàng. Phải thấy đỏ 3 lần quét liền, và chỉ nhắc khi muốn dừng
+        // trước đèn đã cần phanh rõ rệt (đang trôi chậm tới đèn thì im)
+        if (newDets) redScans = if (sign != null && sign.cls == 9 && sign.light == 1 && sign.fresh) redScans + 1 else if (sign == null || sign.light > 1) 0 else redScans
+        if (level == 0 && redScans >= 3 && sign != null && vEgo > 7f && egoBrake < 0.8f) {
+            val far = cam.f * LIGHT_TALL / max(1f, sign.y2 - sign.y1) - vEgo * lagS - STOP_GAP_M
+            if (vEgo * vEgo / (2f * max(1f, far)) > RED_BRAKE) {
+                level = 1; riskKind = "red"; riskReason = "đèn đỏ phía trước"; riskCls = 9
             }
         }
 
@@ -936,21 +1092,26 @@ object HudRenderer {
         }
         // Số hiện ra là vật gần nhất trên đường đi, đúng vật mà cảnh báo đang xét. Trước đây chỉ lấy xe dẫn đầu của comma.ai,
         // nên tắt comma.ai là số luôn "--" dù YOLOX vẫn thấy xe phía trước.
-        val shown = riskDist.takeIf { !it.isNaN() && it < 200f } ?: Float.NaN
-        val seen = nearDet
+        val trust = !solo || steady || level > 0
+        val shown = (if (trust) riskDist else boxNear).takeIf { !it.isNaN() && it < 200f } ?: Float.NaN
+        val seen = if (trust) nearDet else boxDet
         val what = when {
             shown.isNaN() -> "KHOẢNG CÁCH"
             seen != null -> if (seen.cls == 0) "NGƯỜI / XE MÁY" else clsName(seen.cls).uppercase()
             else -> "XE PHÍA TRƯỚC"
         }
         leadM = shown; leadWhat = what; leadLevel = level
-        if (sign != null) { seenCls = sign.cls; seenAt = SystemClock.elapsedRealtime() }
+        // Đèn: 91 đỏ, 92 vàng, 93 xanh, 9 chưa rõ màu. Vừa đọc được màu thì không quay về "chưa rõ" khi một lần quét bị mờ
+        if (sign != null && (sign.cls != 9 || sign.light > 0 || seenSign() !in 91..93)) {
+            seenCls = if (sign.cls == 9 && sign.light > 0) 90 + sign.light else sign.cls
+            seenAt = SystemClock.elapsedRealtime()
+        }
 
         // Chỉ khoanh MỘT vật: gần nhất trên đường đi phía trước (hoặc xe dẫn đầu). Cảnh báo vẫn tính mọi vật,
         // chỉ bớt hộp cho đỡ rối mắt (nhiệt không đổi: YOLO vẫn quét cả khung như cũ)
-        val one = nearDet ?: leadDet
+        val one = if (riskKind == "red") sign else nearDet ?: leadDet
         last = Labels(w, k, cam.scale, hoodFrac, hoodYd, imgH * cam.scale, alertFrame, animSec, roadMode, gpsState, camState, level, shown, what,
-            modeGap(roadMode, warnSpeedKmh), signLimit, perfText, perfHot, one, if (one != null) stateColor(one) else 0)
+            modeGap(roadMode, warnSpeedKmh), signLimit, perfText, perfHot, one, if (one == null) 0 else if (one === sign) CAUTION_C else stateColor(one))
         if (labels) drawLabels(canvas)
         return level
     }
@@ -961,8 +1122,8 @@ object HudRenderer {
                          val gap: Float, val signLimit: Int, val perfText: String, val perfHot: Boolean, val one: Detection?, val oneColor: Int)
     private var last: Labels? = null
 
-    // Biển STOP (11) hoặc đèn giao thông (9) vừa thấy trong vài giây qua, -1 nếu không có
-    fun seenSign(): Int = if (seenCls >= 0 && SystemClock.elapsedRealtime() - seenAt < SEEN_MS) seenCls else -1
+    // Biển STOP (11) hoặc đèn giao thông (9 chưa rõ màu, 91 đỏ, 92 vàng, 93 xanh) vừa thấy trong vài giây qua, -1 nếu không có
+    fun seenSign(): Int = if (seenCls >= 0 && SystemClock.elapsedRealtime() - seenAt < (if (seenCls in 91..93) LIGHT_MS else SEEN_MS)) seenCls else -1
 
     // Màn điện thoại: khung khoanh vật nguy hiểm, chỉ hiện khi đang cảnh báo, thu từ ngoài vào có nhún
     private var markSince = 0L
