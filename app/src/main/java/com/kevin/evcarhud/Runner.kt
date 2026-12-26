@@ -328,11 +328,24 @@ class Runner(private val ctx: Context) {
 
     private val boxNet = BoxNet(ctx)
     val box = BoxLink(prefs, paths = boxNet::paths, hear = boxNet::hear)                  // gửi hình và cảnh báo sang ô LANE trên EVLauncher
+    // Mở đường nối thẳng khi đang xem cam Wi-Fi mà box chưa nối bằng Wi-Fi chung
+    val direct = BoxDirect(ctx, prefs) { box.on && wanted && camKind == CamKind.WIFI && !videoOn && hadLive && (!box.connected || box.peer.startsWith("192.168.49.")) }
+    // Sắp rời Wi-Fi chung để vào cam mà box chưa nhớ đường nối thẳng: nán lại cho hai máy ghép xong. Mỗi phút chỉ chờ một lần.
+    private var metAt = -60_000L
+    private fun meetBox() {
+        val t0 = SystemClock.elapsedRealtime()
+        if (!box.on || direct.saved || t0 - metAt < 60_000L) return
+        metAt = t0
+        DashcamLog.add("chờ ghép với box trước khi vào Wi-Fi cam")
+        while (box.on && !direct.saved && camKind == CamKind.WIFI && SystemClock.elapsedRealtime() - t0 < if (box.connected) 15_000L else 8_000L) SystemClock.sleep(200)
+    }
     val gps = LocationFallback(ctx)           // tốc độ GPS: chỉ dùng để tính cảnh báo, không hiện lên màn hình
 
     init {
         loadCal()
         box.idleNote = { if (coolPause) "Điện thoại quá nóng, LANE tạm dừng" else if (running) status else "Camera trên LANE đang tắt" }
+        box.offer = direct::offer; box.onSaved = direct::boxSaved; box.onNewCode = direct::forget
+        DashcamWifi.before = ::meetBox
         box.start()
         HudRenderer.reflect = reflect
         // Kiểu chữ HUD tuỳ chọn: đặt file assets/fonts/hud.ttf (ví dụ Exo 2 ExtraLight) để thay Roboto Thin
@@ -941,6 +954,7 @@ class Runner(private val ctx: Context) {
             if (v != view) view = v
             if (!onAir) {
                 onAir = true; hadLive = true
+                if (live && camKind == CamKind.WIFI) direct.start()
                 if (switchedAt > 0L) { DashcamLog.add("đổi sang ${camKind.label}: ${SystemClock.elapsedRealtime() - switchedAt} ms thì có hình"); switchedAt = 0L }
             }
             if (lost) lost = false

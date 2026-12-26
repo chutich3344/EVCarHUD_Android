@@ -13,6 +13,9 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <!-- Nghe được lời box gọi tìm điện thoại -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- Wi‑Fi Direct nối thẳng với box (BoxDirect.kt) -->
+    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation" />
+    <uses-feature android:name="android.hardware.wifi.direct" android:required="false" />
     <!-- WifiLock: tắt chế độ Wi‑Fi tiết kiệm pin khi đang nhận hình camera hành trình -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
